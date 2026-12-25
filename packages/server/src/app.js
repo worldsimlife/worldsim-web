@@ -1,6 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
@@ -107,14 +108,14 @@ export async function createApp(options = {}) {
 
   if (!engine) {
     try {
-      engine = await import(path.join(repoRoot, 'packages', 'engine', 'index.js'));
+      engine = await import(pathToFileURL(path.join(repoRoot, 'packages', 'engine', 'index.js')).href);
     } catch (err) {
       loadErrors.engine = String(err?.message ?? err);
     }
   }
   if (!llm) {
     try {
-      const llmModule = await import(path.join(repoRoot, 'packages', 'llm', 'index.js'));
+      const llmModule = await import(pathToFileURL(path.join(repoRoot, 'packages', 'llm', 'index.js')).href);
       llm = llmModule.createLLM(env);
     } catch (err) {
       loadErrors.llm = String(err?.message ?? err);
