@@ -33,6 +33,105 @@
       "bounty": "赏金猎人"
     }
   },
+  "chat": {
+    "characters": [
+      {
+        "name": "Angela",
+        "expressions": {
+          "neutral": "angela-chat/neutral.webp",
+          "happy": "angela-chat/happy.webp",
+          "laugh": "angela-chat/laugh.webp",
+          "shy": "angela-chat/shy.webp",
+          "surprised": "angela-chat/surprised.webp",
+          "sad": "angela-chat/sad.webp",
+          "angry": "angela-chat/angry.webp",
+          "thinking": "angela-chat/thinking.webp",
+          "troubled": "angela-chat/troubled.webp",
+          "sleepy": "angela-chat/sleepy.webp"
+        },
+        "closedEyes": "angela-chat/closed-eyes.webp",
+        "opening": {
+          "gapMinutes": 30
+        }
+      },
+      {
+        "name": "Dolores Abernathy",
+        "expressions": {
+          "neutral": "dolores-chat/neutral.webp",
+          "happy": "dolores-chat/happy.webp",
+          "laugh": "dolores-chat/laugh.webp",
+          "shy": "dolores-chat/shy.webp",
+          "surprised": "dolores-chat/surprised.webp",
+          "sad": "dolores-chat/sad.webp",
+          "angry": "dolores-chat/angry.webp",
+          "thinking": "dolores-chat/thinking.webp",
+          "troubled": "dolores-chat/troubled.webp",
+          "sleepy": "dolores-chat/sleepy.webp"
+        },
+        "closedEyes": "dolores-chat/closed-eyes.webp",
+        "opening": {
+          "gapMinutes": 30
+        }
+      },
+      {
+        "name": "Clementine Pennyfeather",
+        "expressions": {
+          "neutral": "clementine-chat/neutral.webp",
+          "happy": "clementine-chat/happy.webp",
+          "laugh": "clementine-chat/laugh.webp",
+          "shy": "clementine-chat/shy.webp",
+          "surprised": "clementine-chat/surprised.webp",
+          "sad": "clementine-chat/sad.webp",
+          "angry": "clementine-chat/angry.webp",
+          "thinking": "clementine-chat/thinking.webp",
+          "troubled": "clementine-chat/troubled.webp",
+          "sleepy": "clementine-chat/sleepy.webp"
+        },
+        "closedEyes": "clementine-chat/closed-eyes.webp",
+        "opening": {
+          "gapMinutes": 30
+        }
+      },
+      {
+        "name": "Maeve Millay",
+        "expressions": {
+          "neutral": "maeve-chat/neutral.webp",
+          "happy": "maeve-chat/happy.webp",
+          "laugh": "maeve-chat/laugh.webp",
+          "shy": "maeve-chat/shy.webp",
+          "surprised": "maeve-chat/surprised.webp",
+          "sad": "maeve-chat/sad.webp",
+          "angry": "maeve-chat/angry.webp",
+          "thinking": "maeve-chat/thinking.webp",
+          "troubled": "maeve-chat/troubled.webp",
+          "sleepy": "maeve-chat/sleepy.webp"
+        },
+        "closedEyes": "maeve-chat/closed-eyes.webp",
+        "opening": {
+          "gapMinutes": 30
+        }
+      },
+      {
+        "name": "Teddy Flood",
+        "expressions": {
+          "neutral": "teddy-chat/neutral.webp",
+          "happy": "teddy-chat/happy.webp",
+          "laugh": "teddy-chat/laugh.webp",
+          "shy": "teddy-chat/shy.webp",
+          "surprised": "teddy-chat/surprised.webp",
+          "sad": "teddy-chat/sad.webp",
+          "angry": "teddy-chat/angry.webp",
+          "thinking": "teddy-chat/thinking.webp",
+          "troubled": "teddy-chat/troubled.webp",
+          "sleepy": "teddy-chat/sleepy.webp"
+        },
+        "closedEyes": "teddy-chat/closed-eyes.webp",
+        "opening": {
+          "gapMinutes": 30
+        }
+      }
+    ]
+  },
   "aliases": {
     "Angela": [
       "安吉拉"
@@ -115,9 +214,64 @@
     "files": [
       "welcome-center.webp",
       "train39.webp",
-      "sweetwater.webp"
+      "sweetwater.webp",
+      "angela-chat/neutral.webp",
+      "angela-chat/happy.webp",
+      "angela-chat/laugh.webp",
+      "angela-chat/shy.webp",
+      "angela-chat/surprised.webp",
+      "angela-chat/sad.webp",
+      "angela-chat/angry.webp",
+      "angela-chat/thinking.webp",
+      "angela-chat/troubled.webp",
+      "angela-chat/sleepy.webp",
+      "angela-chat/closed-eyes.webp",
+      "dolores-chat/neutral.webp",
+      "dolores-chat/happy.webp",
+      "dolores-chat/laugh.webp",
+      "dolores-chat/shy.webp",
+      "dolores-chat/surprised.webp",
+      "dolores-chat/sad.webp",
+      "dolores-chat/angry.webp",
+      "dolores-chat/thinking.webp",
+      "dolores-chat/troubled.webp",
+      "dolores-chat/sleepy.webp",
+      "dolores-chat/closed-eyes.webp",
+      "clementine-chat/neutral.webp",
+      "clementine-chat/happy.webp",
+      "clementine-chat/laugh.webp",
+      "clementine-chat/shy.webp",
+      "clementine-chat/surprised.webp",
+      "clementine-chat/sad.webp",
+      "clementine-chat/angry.webp",
+      "clementine-chat/thinking.webp",
+      "clementine-chat/troubled.webp",
+      "clementine-chat/sleepy.webp",
+      "clementine-chat/closed-eyes.webp",
+      "maeve-chat/neutral.webp",
+      "maeve-chat/happy.webp",
+      "maeve-chat/laugh.webp",
+      "maeve-chat/shy.webp",
+      "maeve-chat/surprised.webp",
+      "maeve-chat/sad.webp",
+      "maeve-chat/angry.webp",
+      "maeve-chat/thinking.webp",
+      "maeve-chat/troubled.webp",
+      "maeve-chat/sleepy.webp",
+      "maeve-chat/closed-eyes.webp",
+      "teddy-chat/neutral.webp",
+      "teddy-chat/happy.webp",
+      "teddy-chat/laugh.webp",
+      "teddy-chat/shy.webp",
+      "teddy-chat/surprised.webp",
+      "teddy-chat/sad.webp",
+      "teddy-chat/angry.webp",
+      "teddy-chat/thinking.webp",
+      "teddy-chat/troubled.webp",
+      "teddy-chat/sleepy.webp",
+      "teddy-chat/closed-eyes.webp"
     ],
-    "note": "场景图（AI 生成）手工维护于此，重新导入不覆盖；界面按地点映射：Welcome Center→welcome-center、39号列车→train39、甜水镇→sweetwater"
+    "note": "场景图与 Angela、Dolores、Clementine、Maeve、Teddy 近景表情套（AI 生成，基准图整图编辑只改面部）手工维护于此，重新导入不覆盖；界面按地点映射场景背景、按句切换表情"
   },
   "contents": {
     "settingPublic": "SETTING.public.md",

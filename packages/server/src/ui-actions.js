@@ -59,6 +59,41 @@ function normalizeDraft(raw) {
   };
 }
 
+
+// Reception session state: the receptionist relationship plus, once the
+// guest steps into the close-up chat during reception, that chat's record
+// and promise ledger. Boarding carries all of it into the journey, so the
+// Angela of the Welcome Center, of the chat and of the train is one person.
+function normalizeSessionState(raw, legacyAngela) {
+  const st = raw && typeof raw === 'object' ? raw : {};
+  const a = st.angela && typeof st.angela === 'object' ? st.angela : {};
+  return {
+    angela: {
+      affinity: Number(a.affinity ?? legacyAngela?.affinity ?? 0) || 0,
+      deviation: Number(a.deviation ?? legacyAngela?.deviation ?? 0) || 0,
+      tier: a.tier ?? legacyAngela?.tier ?? '脚本',
+      memories: Array.isArray(a.memories) ? a.memories.filter((x) => typeof x === 'string')
+        : (legacyAngela?.memories ?? []),
+      note: typeof a.note === 'string' ? a.note : '',
+      dilemma: typeof a.dilemma === 'string' ? a.dilemma : '',
+    },
+    chat: st.chat && Array.isArray(st.chat.messages)
+      ? { messages: st.chat.messages, lastChatAt: st.chat.lastChatAt ?? null }
+      : null,
+    promises: Array.isArray(st.promises) ? st.promises : [],
+    results: st.results && typeof st.results === 'object' ? st.results : {},
+  };
+}
+
+function chatLinesOf(chat, characterName, playerName) {
+  return (chat?.messages ?? []).slice(-8).map((m) => {
+    const text = Array.isArray(m.segments)
+      ? m.segments.map((seg) => seg.text).join('')
+      : (m.text ?? '');
+    return `${m.role === 'guest' ? playerName : characterName}：${text}`;
+  });
+}
+
 // Errors the interface may show verbatim are the ones written for the
 // player (Chinese, no internals). Anything else — SQLite constraint
 // text, provider failures — stays in the pending row for diagnosis and
@@ -99,8 +134,90 @@ export function createUiActions(deps) {
   const receptionCfg = () => seed()?.pack?.reception ?? {};
   const identityLabels = () => receptionCfg().identityLabels ?? FALLBACK_IDENTITY_LABELS;
 
+  const receptionSessionRow = (id) => (id
+    ? db.prepare('SELECT * FROM reception_sessions WHERE id = ?').get(id) ?? null
+    : null);
+
+  function saveReceptionSession(sessionId, sessionState, exists) {
+    if (exists) {
+      db.prepare('UPDATE reception_sessions SET state_json = ?, updated_at = ? WHERE id = ?')
+        .run(JSON.stringify(sessionState), now(), sessionId);
+    } else {
+      db.prepare(
+        `INSERT INTO reception_sessions (id, journey_id, phase, state_json, created_at, updated_at)
+         VALUES (?, NULL, 'reception', ?, ?, ?)`,
+      ).run(sessionId, JSON.stringify(sessionState), now(), now());
+    }
+  }
+
+  // A journey-shaped state for the reception scene, so the chat engine
+  // (prompt + settlement gates) works unchanged before boarding. Only the
+  // receptionist's ledgers are real here; the rest is initial state.
+  function receptionChatState(sessionState, draft, character) {
+    const cfg = receptionCfg();
+    const state = engine.createInitialState(seed(), {
+      playerName: draft.guestName || 'Guest',
+      identity: draft.identity ? (identityLabels()[draft.identity] ?? draft.identity) : '',
+      outfit: draft.outfit ? [draft.outfit] : [],
+      inventory: draft.gear,
+      phase: 'reception',
+      location: typeof cfg.initialScene === 'string' ? cfg.initialScene : '',
+      timeOfDay: cfg.initialTime ?? '07:30',
+      sceneTitle: '',
+    });
+    state.packId = state.packId || packId;
+    if (draft.hat) state.player.hat = draft.hat;
+    state.desireThreads = draft.desireThreads.map((text) => ({ text, status: 'active' }));
+    const c = state.characters[character];
+    if (c) {
+      c.affinity = Math.round(sessionState.angela.affinity ?? 0) + 0;
+      c.deviation = Math.round(sessionState.angela.deviation ?? 0) + 0;
+      if (sessionState.angela.tier) c.tier = sessionState.angela.tier;
+      c.note = sessionState.angela.note ?? '';
+      c.dilemma = sessionState.angela.dilemma ?? '';
+      c.present = true;
+    }
+    state.present = [character];
+    state.memories = sessionState.angela.memories.map((text) => ({
+      turn: 0, text, characters: [character],
+    }));
+    state.promises = structuredClone(sessionState.promises ?? []);
+    state.chat = sessionState.chat ? { [character]: structuredClone(sessionState.chat) } : {};
+    return state;
+  }
+
+  function persistReceptionChat(sessionState, state, character) {
+    const c = state.characters[character] ?? {};
+    sessionState.angela.affinity = Math.round(c.affinity ?? 0) + 0;
+    sessionState.angela.deviation = Math.round(c.deviation ?? 0) + 0;
+    if (c.tier) sessionState.angela.tier = c.tier;
+    sessionState.angela.note = c.note ?? '';
+    sessionState.angela.dilemma = c.dilemma ?? '';
+    sessionState.angela.memories = (state.memories ?? []).map((m) => m.text);
+    sessionState.promises = state.promises ?? [];
+    sessionState.chat = state.chat?.[character] ?? null;
+  }
+
   const journeyRow = (id) =>
     db.prepare('SELECT * FROM journeys WHERE id = ?').get(id) ?? null;
+
+  // When she was last in the scene with him: the meeting an absent
+  // character's chat may speak from (the engine layers what she knows
+  // by presence; this only names that last time together).
+  function lastEncounter(journeyId, state, character) {
+    const c = state.characters?.[character];
+    if (!c || c.present || !(c.lastSeenTurn > 0)) return null;
+    const row = db.prepare(
+      'SELECT day, time_of_day, location, scene_title FROM turns WHERE journey_id = ? AND turn_no = ?',
+    ).get(journeyId, c.lastSeenTurn);
+    if (!row) return null;
+    return {
+      day: row.day ?? 1,
+      phase: phaseLabel(row.time_of_day),
+      location: row.location ?? '',
+      sceneTitle: row.scene_title ?? '',
+    };
+  }
 
   function visible(state) {
     return sanitizeVisible(engine.projectVisibleState(state, seed()));
@@ -173,6 +290,7 @@ export function createUiActions(deps) {
           dilemma: c.dilemma ?? '',
           unfinished: (c.promises ?? []).map((p) => `${p.from} → ${p.to}：${p.text}`),
           memories: (c.memories ?? []).map((m) => m.text),
+          chat: !!engine.chatConfigFor?.(seed(), c.name),
         };
       });
 
@@ -302,6 +420,59 @@ export function createUiActions(deps) {
     );
   }
 
+
+// --- character chat -------------------------------------------------------
+// Close-up conversation with a pack-configured character from the same
+// journey state. Chat never advances time or appends a turn; settlement
+// lands in the shared ledgers (see engine chat.js).
+
+function localParts(at, timezone) {
+  if (!timezone) return null;
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23', weekday: 'short',
+    }).formatToParts(at);
+    const get = (type) => parts.find((x) => x.type === type)?.value ?? '';
+    const weekday = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }[get('weekday')];
+    const parsed = {
+      year: Number(get('year')), month: Number(get('month')), day: Number(get('day')),
+      hour: Number(get('hour')) % 24, minute: Number(get('minute')), weekday,
+    };
+    return Object.values(parsed).some((n) => n == null || Number.isNaN(n)) ? null : parsed;
+  } catch { return null; }
+}
+
+function gapText(lastAtIso, now, timezone) {
+  if (!lastAtIso) return '';
+  const last = new Date(lastAtIso);
+  const minutes = Math.max(0, Math.round((now.getTime() - last.getTime()) / 60_000));
+  const lp = localParts(last, timezone);
+  const np = localParts(now, timezone);
+  const days = lp && np
+    ? Math.round((Date.UTC(np.year, np.month - 1, np.day)
+        - Date.UTC(lp.year, lp.month - 1, lp.day)) / 86_400_000)
+    : null;
+  let gap;
+  if (days === 1) gap = '也就是昨天';
+  else if (days === 2) gap = '也就是前天';
+  else if (minutes < 2) gap = '距今一两分钟';
+  else if (minutes < 60) gap = `距今约${minutes}分钟`;
+  else if (minutes < 24 * 60) gap = `距今约${Math.round(minutes / 60)}小时`;
+  else if (days != null && days < 7) gap = `距今约${days}天`;
+  else if (days != null && days < 14) gap = '距今约一周';
+  else if (days != null && days < 30) gap = `距今约${Math.round(days / 7)}周`;
+  else gap = `距今约${Math.max(1, Math.round(minutes / (24 * 60)))}天`;
+  return `上次这样交谈${gap}`;
+}
+
+function nowText(now, timezone) {
+  const np = localParts(now, timezone);
+  if (!np) return '';
+  const clock = `${String(np.hour).padStart(2, '0')}:${String(np.minute).padStart(2, '0')}`;
+  return `玩家那边现在是${np.year}年${np.month}月${np.day}日星期${'日一二三四五六'[np.weekday]} ${clock}`;
+}
+
   async function advanceOnce(args, action) {
     if (!action) throw new Error('说说你想做什么，或者点一个行动。');
     const row = journeyRow(args.journeyId);
@@ -423,30 +594,29 @@ export function createUiActions(deps) {
     async receptionTurn(args) {
       const message = String(args.message ?? '').trim();
       if (!message) throw new Error('说点什么——回答、追问，或者拒绝。');
-      let session = args.sessionId
-        ? db.prepare('SELECT * FROM reception_sessions WHERE id = ?').get(args.sessionId)
-        : null;
-      let sessionState = session?.state_json ? JSON.parse(session.state_json) : null;
-      if (!sessionState) {
-        sessionState = {
-          angela: {
-            affinity: args.legacyAngela?.affinity ?? 0,
-            deviation: args.legacyAngela?.deviation ?? 0,
-            tier: args.legacyAngela?.tier ?? '脚本',
-            memories: args.legacyAngela?.memories ?? [],
-          },
-          results: {},
-        };
-      }
+      const session = receptionSessionRow(args.sessionId);
+      const sessionState = normalizeSessionState(
+        session?.state_json ? JSON.parse(session.state_json) : null,
+        args.legacyAngela,
+      );
       if (args.turnId && sessionState.results?.[args.turnId]) {
         return sessionState.results[args.turnId];
       }
+      const draft = normalizeDraft(args.draft);
+      const receptionName = receptionCfg().character ?? 'Angela';
       const messages = engine.buildReceptionPrompt(seed(), {
         message,
         history: Array.isArray(args.history) ? args.history : [],
-        draft: normalizeDraft(args.draft),
+        draft,
         turnCount: args.turnCount ?? 0,
-        angela: sessionState.angela,
+        // A close-up chat held during reception echoes back here: she
+        // remembers what was said up close, and the promises made there.
+        angela: {
+          ...sessionState.angela,
+          promises: (sessionState.promises ?? []).filter((x) => x.status === 'open'),
+          chatLines: chatLinesOf(
+            sessionState.chat, receptionName, draft.guestName || 'Guest'),
+        },
       });
       const out = await complete(messages, engine.RECEPTION_SCHEMA);
       if (!out || typeof out.reply !== 'string' || !out.reply.trim()) {
@@ -479,15 +649,7 @@ export function createUiActions(deps) {
           delete sessionState.results[k];
         }
       }
-      if (session) {
-        db.prepare('UPDATE reception_sessions SET state_json = ?, updated_at = ? WHERE id = ?')
-          .run(JSON.stringify(sessionState), now(), sessionId);
-      } else {
-        db.prepare(
-          `INSERT INTO reception_sessions (id, journey_id, phase, state_json, created_at, updated_at)
-           VALUES (?, NULL, 'reception', ?, ?, ?)`,
-        ).run(sessionId, JSON.stringify(sessionState), now(), now());
-      }
+      saveReceptionSession(sessionId, sessionState, !!session);
       return result;
     },
 
@@ -517,13 +679,20 @@ export function createUiActions(deps) {
         .filter((t) => typeof t === 'string' && t.trim())
         .map((text) => ({ text, status: 'active' }));
 
-      // Carry the reception relationship into the journey.
+      // Carry the reception relationship into the journey — including a
+      // close-up chat held in the Welcome Center: its history, promises,
+      // impression and memories board the train with her.
       let angela = null;
+      let receptionChat = null;
+      let receptionPromises = [];
       if (args.receptionSessionId) {
-        const session = db
-          .prepare('SELECT * FROM reception_sessions WHERE id = ?')
-          .get(args.receptionSessionId);
-        if (session?.state_json) angela = JSON.parse(session.state_json).angela;
+        const session = receptionSessionRow(args.receptionSessionId);
+        if (session?.state_json) {
+          const sessionState = normalizeSessionState(JSON.parse(session.state_json));
+          angela = sessionState.angela;
+          receptionChat = sessionState.chat;
+          receptionPromises = sessionState.promises;
+        }
       }
       if (!angela && (args.angelaAffinity != null || args.receptionMemories?.length)) {
         angela = {
@@ -539,9 +708,23 @@ export function createUiActions(deps) {
         c.affinity = Math.round(angela.affinity ?? 0) + 0;
         c.deviation = Math.round(angela.deviation ?? 0) + 0;
         if (angela.tier) c.tier = angela.tier;
+        if (angela.note) c.note = angela.note;
+        if (angela.dilemma) c.dilemma = angela.dilemma;
         for (const text of angela.memories ?? []) {
           state.memories.push({ turn: 0, text, characters: [receptionName] });
         }
+      }
+      if (receptionName && receptionChat?.messages?.length) {
+        state.chat = { [receptionName]: structuredClone(receptionChat) };
+      }
+      if (receptionPromises.length) {
+        // Promises made before the guest gave a name address 'Guest';
+        // they belong to the named guest now.
+        state.promises = structuredClone(receptionPromises).map((promise) => ({
+          ...promise,
+          from: promise.from === 'Guest' ? guestName : promise.from,
+          to: promise.to === 'Guest' ? guestName : promise.to,
+        }));
       }
 
       const { settlement, newState } = await runSettlement(
@@ -653,6 +836,263 @@ export function createUiActions(deps) {
     async deleteSave(args) {
       db.prepare('DELETE FROM saves WHERE id = ?').run(args.saveId);
       return { ok: true };
+    },
+
+
+    async openChat(args) {
+      const character = String(args.character ?? '').trim();
+      if (!engine.chatConfigFor?.(seed(), character)) {
+        throw new Error('这个世界里没有可以这样交谈的人。');
+      }
+      // Reception chat: before boarding there is no journey yet — the
+      // chat binds to the reception session instead, and everything it
+      // settles (history, promises, impression, memories) carries into
+      // the journey at boarding. Only the receptionist is here to talk to.
+      if (args.reception) {
+        if (character !== (receptionCfg().character ?? character)) {
+          throw new Error('她还没来到你面前。');
+        }
+        const session = receptionSessionRow(args.reception.sessionId);
+        const sessionState = normalizeSessionState(
+          session?.state_json ? JSON.parse(session.state_json) : null,
+          args.reception.legacyAngela,
+        );
+        const sessionId = session?.id ?? randomUUID();
+        const draft = normalizeDraft(args.reception.draft);
+        const state = receptionChatState(sessionState, draft, character);
+        const scene = {
+          day: state.day ?? 1,
+          phase: phaseLabel(state.timeOfDay),
+          location: state.location ?? '',
+          sceneTitle: state.sceneTitle ?? '',
+        };
+        const rec = engine.chatRecord(state, character);
+        const nowDate = new Date();
+        // Reception watermark: how far the reception dialogue has come
+        // since the last chat; new progress reopens with a fresh line.
+        const storyMark = (Array.isArray(args.reception.history)
+          ? args.reception.history : []).length;
+        if (!engine.chatOpeningDue(state, character,
+          { ...scene, storyMark }, nowDate.getTime())) {
+          return {
+            character, present: true, scene, sessionId,
+            messages: rec.messages, opening: null,
+          };
+        }
+        const messages = engine.buildChatPrompt(state, seed(), {
+          character, kind: 'opening', phaseLabel: scene.phase,
+          gapText: gapText(rec.lastChatAt, nowDate, args.timezone),
+          nowText: nowText(nowDate, args.timezone),
+          reception: {
+            draft,
+            history: Array.isArray(args.reception.history) ? args.reception.history : [],
+            impression: args.reception.impression ?? '',
+          },
+        });
+        const out = await complete(messages, engine.CHAT_SCHEMA);
+        const result = engine.applyChatSettlement(state, character, out, {
+          kind: 'opening', replyId: randomUUID(), at: nowDate.toISOString(),
+          phaseLabel: scene.phase, storyMark,
+        });
+        if (!result.reply) throw new Error('她一时没有开口，再试一次。');
+        persistReceptionChat(sessionState, result.state, character);
+        saveReceptionSession(sessionId, sessionState, !!session);
+        return {
+          character, present: true, scene, sessionId,
+          messages: engine.chatRecord(result.state, character).messages,
+          opening: result.reply.segments,
+        };
+      }
+      const row = journeyRow(args.journeyId);
+      if (!row) throw new Error('这段旅程找不到了。');
+      const state = JSON.parse(row.state_json);
+      const scene = {
+        day: state.day ?? 1,
+        phase: phaseLabel(state.timeOfDay),
+        location: state.location ?? '',
+        sceneTitle: state.sceneTitle ?? '',
+      };
+      const rec = engine.chatRecord(state, character);
+      const view = (opening) => ({
+        character,
+        sessionId: null,
+        present: (state.present ?? []).includes(character),
+        scene,
+        messages: engine.chatRecord(
+          opening ? opening.state : state, character).messages,
+        opening: opening ? opening.reply.segments : null,
+      });
+      const now = new Date();
+      const storyMark = state.turn ?? 0;
+      if (!engine.chatOpeningDue(state, character,
+        { ...scene, storyMark }, now.getTime())) {
+        return view(null);
+      }
+      const mark = engine.chatStoryMark(rec);
+      const messages = engine.buildChatPrompt(state, seed(), {
+        character, kind: 'opening', phaseLabel: scene.phase,
+        gapText: gapText(rec.lastChatAt, now, args.timezone),
+        nowText: nowText(now, args.timezone),
+        storyAdvanced: mark !== null && storyMark > mark,
+        lastEncounter: lastEncounter(args.journeyId, state, character),
+      });
+      const out = await complete(messages, engine.CHAT_SCHEMA);
+      const result = engine.applyChatSettlement(state, character, out, {
+        kind: 'opening', replyId: randomUUID(), at: now.toISOString(),
+        phaseLabel: scene.phase, storyMark,
+      });
+      if (!result.reply) throw new Error('她一时没有开口，再试一次。');
+      db.prepare('UPDATE journeys SET state_json = ?, updated_at = ? WHERE id = ?')
+        .run(JSON.stringify(result.state), now.toISOString(), args.journeyId);
+      return view(result);
+    },
+
+    async chatTurn(args) {
+      const character = String(args.character ?? '').trim();
+      const message = String(args.message ?? '').trim();
+      if (!message) throw new Error('说点什么再送出去。');
+      if (!engine.chatConfigFor?.(seed(), character)) {
+        throw new Error('这个世界里没有可以这样交谈的人。');
+      }
+      if (args.reception) {
+        if (character !== (receptionCfg().character ?? character)) {
+          throw new Error('她还没来到你面前。');
+        }
+        const runReception = async () => {
+          const session = receptionSessionRow(args.reception.sessionId);
+          const sessionState = normalizeSessionState(
+            session?.state_json ? JSON.parse(session.state_json) : null,
+            args.reception.legacyAngela,
+          );
+          const sessionId = session?.id ?? randomUUID();
+          const draft = normalizeDraft(args.reception.draft);
+          const state = receptionChatState(sessionState, draft, character);
+          const scene = {
+            day: state.day ?? 1,
+            phase: phaseLabel(state.timeOfDay),
+            location: state.location ?? '',
+            sceneTitle: state.sceneTitle ?? '',
+          };
+          const rec = engine.chatRecord(state, character);
+          if (args.turnId) {
+            const idx = rec.messages.findIndex((m) => m.id === args.turnId);
+            if (idx >= 0) {
+              const reply = rec.messages.slice(idx + 1)
+                .find((m) => m.role === 'character');
+              if (reply) {
+                return { character, segments: reply.segments, scene, sessionId };
+              }
+            }
+          }
+          const nowDate = new Date();
+          const messages = engine.buildChatPrompt(state, seed(), {
+            character, kind: 'reply', message, phaseLabel: scene.phase,
+            gapText: gapText(rec.lastChatAt, nowDate, args.timezone),
+            nowText: nowText(nowDate, args.timezone),
+            reception: {
+              draft,
+              history: Array.isArray(args.reception.history) ? args.reception.history : [],
+              impression: args.reception.impression ?? '',
+            },
+          });
+          let out;
+          try {
+            out = await complete(messages, engine.CHAT_SCHEMA);
+          } catch (err) {
+            throw new Error(userFacingError(err));
+          }
+          const result = engine.applyChatSettlement(state, character, out, {
+            kind: 'reply', guestText: message,
+            guestId: args.turnId ?? randomUUID(), replyId: randomUUID(),
+            at: nowDate.toISOString(), phaseLabel: scene.phase,
+            storyMark: (Array.isArray(args.reception.history)
+              ? args.reception.history : []).length,
+          });
+          if (!result.reply) {
+            throw new Error('这句话没能递到她面前。点「再说一次」她会接着听，不必重打。');
+          }
+          persistReceptionChat(sessionState, result.state, character);
+          saveReceptionSession(sessionId, sessionState, !!session);
+          return { character, segments: result.reply.segments, scene, sessionId };
+        };
+        if (!args.turnId) return runReception();
+        const key = `chat:reception:${args.reception.sessionId ?? 'new'}:${args.turnId}`;
+        const inFlight = inFlightAdvances.get(key);
+        if (inFlight) return inFlight.promise;
+        const promise = runReception().finally(() => {
+          if (inFlightAdvances.get(key)?.promise === promise) {
+            inFlightAdvances.delete(key);
+          }
+        });
+        inFlightAdvances.set(key, { action: message, promise });
+        return promise;
+      }
+      const run = async () => {
+        const row = journeyRow(args.journeyId);
+        if (!row) throw new Error('这段旅程找不到了。');
+        const state = JSON.parse(row.state_json);
+        const rec = engine.chatRecord(state, character);
+        // Idempotent by turnId: the guest line carries it; a resubmit
+        // returns the reply that already landed instead of settling twice.
+        if (args.turnId) {
+          const idx = rec.messages.findIndex((m) => m.id === args.turnId);
+          if (idx >= 0) {
+            const reply = rec.messages.slice(idx + 1)
+              .find((m) => m.role === 'character');
+            if (reply) {
+              return {
+                character, segments: reply.segments, sessionId: null,
+                scene: {
+                  day: state.day ?? 1, phase: phaseLabel(state.timeOfDay),
+                  location: state.location ?? '', sceneTitle: state.sceneTitle ?? '',
+                },
+              };
+            }
+          }
+        }
+        const scene = {
+          day: state.day ?? 1,
+          phase: phaseLabel(state.timeOfDay),
+          location: state.location ?? '',
+          sceneTitle: state.sceneTitle ?? '',
+        };
+        const now = new Date();
+        const messages = engine.buildChatPrompt(state, seed(), {
+          character, kind: 'reply', message, phaseLabel: scene.phase,
+          gapText: gapText(rec.lastChatAt, now, args.timezone),
+          nowText: nowText(now, args.timezone),
+          lastEncounter: lastEncounter(args.journeyId, state, character),
+        });
+        let out;
+        try {
+          out = await complete(messages, engine.CHAT_SCHEMA);
+        } catch (err) {
+          throw new Error(userFacingError(err));
+        }
+        const result = engine.applyChatSettlement(state, character, out, {
+          kind: 'reply', guestText: message,
+          guestId: args.turnId ?? randomUUID(), replyId: randomUUID(),
+          at: now.toISOString(), phaseLabel: scene.phase,
+          storyMark: state.turn ?? 0,
+        });
+        if (!result.reply) {
+          throw new Error('这句话没能递到她面前。点「再说一次」她会接着听，不必重打。');
+        }
+        db.prepare('UPDATE journeys SET state_json = ?, updated_at = ? WHERE id = ?')
+          .run(JSON.stringify(result.state), now.toISOString(), args.journeyId);
+        return { character, segments: result.reply.segments, scene, sessionId: null };
+      };
+      if (!args.turnId) return run();
+      const key = `chat:${args.journeyId}:${args.turnId}`;
+      const inFlight = inFlightAdvances.get(key);
+      if (inFlight) return inFlight.promise;
+      const promise = run().finally(() => {
+        if (inFlightAdvances.get(key)?.promise === promise) {
+          inFlightAdvances.delete(key);
+        }
+      });
+      inFlightAdvances.set(key, { action: message, promise });
+      return promise;
     },
 
     async deleteJourney(args) {

@@ -81,6 +81,9 @@ export function createInitialState(seed, opts = {}) {
     characters,
     present: Object.keys(characters).filter((n) => characters[n].present),
     promises: [],
+    // Close-up character chat history, keyed by character name; lives in
+    // journey state so saves fork with it (see chat.js).
+    chat: {},
     sceneItems: [],
     memories: [],
     desireThreads: [],

@@ -11,6 +11,7 @@ import {
 import { packAssetUrl } from "./pack-assets";
 import { ReceptionView } from "./Reception";
 import { Chronicle } from "./Chronicle";
+import { ChatView } from "./Chat";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -80,6 +81,28 @@ function savePendingAdvance(prefix: string, journeyId: string, pending: PendingA
   try {
     if (pending) localStorage.setItem(pendingAdvanceKey(prefix, journeyId), JSON.stringify(pending));
     else localStorage.removeItem(pendingAdvanceKey(prefix, journeyId));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/** 已读到的最新一幕：离开期间新幕已经生成、回来时定位到它的开头，
+ *  不按「打开旅程」直接滚到底；已读过的最新幕打开时仍到底部选项。 */
+function seenTurnKey(prefix: string, journeyId: string): string {
+  return scopedStorageKey(prefix, `journey-seen-turn-${journeyId}`);
+}
+
+function loadSeenTurnId(prefix: string, journeyId: string): string | null {
+  try {
+    return localStorage.getItem(seenTurnKey(prefix, journeyId));
+  } catch {
+    return null;
+  }
+}
+
+function saveSeenTurnId(prefix: string, journeyId: string, turnId: string): void {
+  try {
+    localStorage.setItem(seenTurnKey(prefix, journeyId), turnId);
   } catch {
     /* storage unavailable */
   }
@@ -373,6 +396,7 @@ function HomeView({ ui, packId, onStart, onPlay }: { ui: PackUi; packId: string;
           </p>
         </footer>
       </section>
+
     </main>
   );
 }
@@ -497,6 +521,10 @@ function PlayView({ ui, packId, journeyId, onExit }: { ui: PackUi; packId: strin
   });
   const [error, setError] = useState("");
   const [worldOpen, setWorldOpen] = useState(false);
+  // 聊天对象：顶栏按当前场景匹配（见下方 presentChatTargets），
+  // 关系页则点谁聊谁；null 表示没打开。
+  const [chatTarget, setChatTarget] = useState<string | null>(null);
+  const [chatMenuOpen, setChatMenuOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const resumedTurnRef = useRef<string | null>(null);
   // 主舞台只渲染已加载的一窗幕次；向上翻时分段补更早的，补入时
@@ -504,6 +532,7 @@ function PlayView({ ui, packId, journeyId, onExit }: { ui: PackUi; packId: strin
   const topSentinelRef = useRef<HTMLDivElement>(null);
   const positionedRef = useRef(false);
   const lastTurnIdRef = useRef<string | null>(null);
+  const anchorCleanupRef = useRef<(() => void) | null>(null);
   const scrollArmedRef = useRef(false);
   // 滚动容器是 SDK 根元素而非 window：锚定补页前最旧一幕的位置，
   // 补入后按位置差补偿，正在读的那一幕留在原地。
@@ -612,11 +641,56 @@ function PlayView({ ui, packId, journeyId, onExit }: { ui: PackUi; packId: strin
     return () => clearTimeout(settle);
   }
 
-  // 打开直接定位到最新一幕与输入区（瞬时，不滑过整段历史）；
-  // 提交后滚到底看自己的行动与生成中提示（下方 effect）；新幕
-  // 落下时不滚到底——定位到新幕开头（自己的行动在幕首）从头
-  // 读，长叙事的开头不被跳过，幕短时滚动自然钳在底部、选项
-  // 同屏。向上补页不打扰阅读位置。
+  // 新幕定位到开头（自己的行动在幕首）从头读，长叙事的开头不被
+  // 跳过，幕短时滚动自然钳在底部、选项同屏。只发一次平滑滚动
+  // 不够：键盘收起、输入框焦点恢复、浏览器滚动锚定都可能在回复
+  // 落下后把页面又拉到底，所以落点偏了就在短窗口内复位一次；
+  // 用户这期间自己滚动过则不打扰。
+  function scrollToTurnStart(turn: Turn, behavior: ScrollBehavior) {
+    const selector = `[data-turn-idx="${turn.idx}"]`;
+    document.querySelector(selector)?.scrollIntoView({ behavior, block: "start" });
+    saveSeenTurnId(ui.storagePrefix, journeyId, turn.id);
+    let userScrolled = false;
+    const markUserScroll = () => {
+      userScrolled = true;
+    };
+    window.addEventListener("touchmove", markUserScroll, { passive: true, capture: true });
+    window.addEventListener("wheel", markUserScroll, { passive: true, capture: true });
+    const settle = setTimeout(() => {
+      window.removeEventListener("touchmove", markUserScroll, { capture: true });
+      window.removeEventListener("wheel", markUserScroll, { capture: true });
+      if (userScrolled) return;
+      const el = document.querySelector(selector);
+      if (!el) return;
+      // scroll-mt-28 把幕首停在顶栏下方约 112px；幕短钳在底部时
+      // 幕首可以更低，那是正常落点，不复位。只有幕首被推到顶栏
+      // 上方（页面被拉过头），或还没到底幕首却停得太低，才复位。
+      const top = el.getBoundingClientRect().top;
+      const bottomGap = bottomRef.current
+        ? bottomRef.current.getBoundingClientRect().bottom - window.innerHeight
+        : 0;
+      if (top < 72 || (top > 152 && bottomGap > 1)) {
+        el.scrollIntoView({ block: "start" });
+      }
+    }, 650);
+    return () => {
+      clearTimeout(settle);
+      window.removeEventListener("touchmove", markUserScroll, { capture: true });
+      window.removeEventListener("wheel", markUserScroll, { capture: true });
+    };
+  }
+
+  function anchorTurnStart(turn: Turn, behavior: ScrollBehavior) {
+    anchorCleanupRef.current?.();
+    anchorCleanupRef.current = scrollToTurnStart(turn, behavior);
+  }
+
+  useEffect(() => () => anchorCleanupRef.current?.(), []);
+
+  // 打开时：最新一幕还没读过（离开期间生成的回复）定位到它的
+  // 开头；已读过则直接到底部选项与输入区。提交后滚到底看自己
+  // 的行动与生成中提示（下方 effect）；新幕落下时定位幕首。
+  // 向上补页不打扰阅读位置。
   const newestTurn = detail.data?.turns[detail.data.turns.length - 1] ?? null;
   const newestTurnId = newestTurn?.id ?? null;
   useEffect(() => {
@@ -624,13 +698,15 @@ function PlayView({ ui, packId, journeyId, onExit }: { ui: PackUi; packId: strin
     if (!positionedRef.current) {
       positionedRef.current = true;
       lastTurnIdRef.current = newestTurnId;
+      if (newestTurn !== null && loadSeenTurnId(ui.storagePrefix, journeyId) !== newestTurn.id) {
+        anchorTurnStart(newestTurn, "auto");
+        return;
+      }
       return scrollToBottom();
     }
     if (newestTurn !== null && newestTurnId !== lastTurnIdRef.current) {
       lastTurnIdRef.current = newestTurnId;
-      document
-        .querySelector(`[data-turn-idx="${newestTurn.idx}"]`)
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      anchorTurnStart(newestTurn, "smooth");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail.data, newestTurnId]);
@@ -702,6 +778,11 @@ function PlayView({ ui, packId, journeyId, onExit }: { ui: PackUi; packId: strin
       return;
     }
     if (pending) return;
+    // 先失焦：输入框带着焦点被禁用、回复后重新启用时，浏览器可能
+    // 恢复焦点并把贴底输入框滚进视野，盖掉新幕开头的定位。
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
     setError("");
     const vars: PendingAdvance = { action: trimmed, turnId: newTurnId() };
     savePendingAdvance(ui.storagePrefix, journeyId, vars);
@@ -748,12 +829,32 @@ function PlayView({ ui, packId, journeyId, onExit }: { ui: PackUi; packId: strin
   const choices = lastTurn?.choices ?? [];
   const busy = pending !== null;
   const theme = resolveSceneTheme(ui, journey.location, journey.phase);
+  // 顶栏「聊聊」跟随当前场景：此刻在场（正对话或同行）且配了聊天
+  // 素材的人才是对象，不指向配置里的默认那位。排序把最新一幕里
+  // 最后被提到的排前面——多半正是刚开口/正对着你的对话对象，
+  // 其余同行者随后；只有一位直接进，多位点开选人，眼前没有可聊
+  // 的人就不显示（想找不在场的人，关系页有各自的入口）。
+  const presentChatTargets = ui.chat
+    ? detail.data.state.relationships
+        .filter((r) => r.chat && r.present)
+        .map((r) => ({
+          name: r.name,
+          affinity: r.affinity,
+          mentionedAt: Math.max(
+            lastTurn?.narrative.lastIndexOf(r.name) ?? -1,
+            lastTurn?.narrative.lastIndexOf(r.name.split(" ")[0] ?? r.name) ?? -1,
+          ),
+        }))
+        .sort((a, b) => b.mentionedAt - a.mentionedAt || b.affinity - a.affinity)
+    : [];
 
   return (
+    // overflow-anchor 关掉：内容变高时浏览器不要自作主张把视野
+    // 锚在贴底输入栏上，滚动位置只由上面的定位逻辑决定。
     <main
       data-scene-theme={theme.name}
       style={theme.vars}
-      className={`scene-theme min-h-screen bg-[var(--bg)] text-[var(--text)] ${
+      className={`scene-theme min-h-screen bg-[var(--bg)] text-[var(--text)] [overflow-anchor:none] ${
         theme.bright ? "scene-theme-bright" : "scene-theme-dark"
       }`}
     >
@@ -771,13 +872,55 @@ function PlayView({ ui, packId, journeyId, onExit }: { ui: PackUi; packId: strin
           <p className="min-w-0 truncate text-center font-serif text-sm text-[var(--dim)]">
             第{journey.day}天 · {journey.phase} · {journey.location}
           </p>
-          <button
-            type="button"
-            onClick={() => setWorldOpen(true)}
-            className="shrink-0 rounded-full border border-[var(--border)] px-4 py-1.5 text-sm transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
-          >
-            世界
-          </button>
+          <span className="relative flex shrink-0 items-center gap-2">
+            {ui.chat && presentChatTargets.length > 0 && (
+              <button
+                type="button"
+                aria-haspopup={presentChatTargets.length > 1 ? "menu" : undefined}
+                aria-expanded={presentChatTargets.length > 1 ? chatMenuOpen : undefined}
+                onClick={() => {
+                  const only = presentChatTargets[0];
+                  if (presentChatTargets.length === 1 && only) {
+                    setChatTarget(only.name);
+                  } else {
+                    setChatMenuOpen((open) => !open);
+                  }
+                }}
+                className="rounded-full border border-[var(--border)] px-4 py-1.5 text-sm transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              >
+                {ui.chat.shortLabel}
+              </button>
+            )}
+            {chatMenuOpen && presentChatTargets.length > 1 && (
+              <span
+                role="menu"
+                aria-label="和谁聊聊"
+                className="absolute right-0 top-full z-30 mt-2 flex min-w-36 flex-col overflow-hidden rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] py-1 shadow-lg"
+              >
+                {presentChatTargets.map((t) => (
+                  <button
+                    key={t.name}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setChatMenuOpen(false);
+                      setChatTarget(t.name);
+                    }}
+                    className="px-4 py-2 text-left font-serif text-sm transition-colors hover:bg-[var(--surface-2)] hover:text-[var(--accent)]"
+                  >
+                    {ui.chat?.characters?.[t.name]?.displayName ?? t.name}
+                  </button>
+                ))}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setWorldOpen(true)}
+              className="rounded-full border border-[var(--border)] px-4 py-1.5 text-sm transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            >
+              世界
+            </button>
+          </span>
         </div>
       </div>
 
@@ -934,6 +1077,20 @@ function PlayView({ ui, packId, journeyId, onExit }: { ui: PackUi; packId: strin
           detail={detail.data}
           onClose={() => setWorldOpen(false)}
           onExit={onExit}
+          onChat={(name) => {
+            setWorldOpen(false);
+            setChatTarget(name);
+          }}
+        />
+      )}
+      {chatTarget && ui.chat && (
+        <ChatView
+          ui={ui}
+          packId={packId}
+          journeyId={journeyId}
+          journey={journey}
+          character={chatTarget}
+          onClose={() => setChatTarget(null)}
         />
       )}
       </div>
@@ -957,12 +1114,14 @@ function WorldDrawer({
   detail,
   onClose,
   onExit,
+  onChat,
 }: {
   ui: PackUi;
   journey: Journey;
   detail: Detail;
   onClose: () => void;
   onExit: () => void;
+  onChat: (name: string) => void;
 }) {
   const queryClient = useQueryClient();
   const { state } = detail;
@@ -1162,6 +1321,15 @@ function WorldDrawer({
                           {r.lastEncounter.phase}，《{r.lastEncounter.sceneTitle}》那一幕。
                         </p>
                       ) : null}
+                      {r.chat && ui.chat && (
+                        <button
+                          type="button"
+                          onClick={() => onChat(r.name)}
+                          className="rounded-full bg-[var(--accent)] px-6 py-2.5 font-serif font-bold text-[var(--on-accent)] transition-opacity hover:opacity-90"
+                        >
+                          {ui.chat.entryLabel.replaceAll("{name}", ui.chat.characters?.[r.name]?.displayName ?? short)}
+                        </button>
+                      )}
                       {r.nowLine && (
                         <p className="font-serif text-[var(--text)]/85">{r.nowLine}</p>
                       )}

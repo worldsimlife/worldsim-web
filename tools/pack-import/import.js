@@ -524,6 +524,7 @@ const seed = {
     id: packId, name: packName, upstream, reception, theme,
     ...(authoredPack.engineLaws ? { engineLaws: authoredPack.engineLaws } : {}),
     ...(authoredPack.playerCharacter ? { playerCharacter: authoredPack.playerCharacter } : {}),
+    ...(authoredPack.chat ? { chat: authoredPack.chat } : {}),
   },
   settingPublic,
   settingEngine,
@@ -544,6 +545,7 @@ const packJson = {
   ...(authoredPack.aliases ? { aliases: authoredPack.aliases } : {}),
   ...(authoredPack.engineLaws ? { engineLaws: authoredPack.engineLaws } : {}),
   ...(authoredPack.playerCharacter ? { playerCharacter: authoredPack.playerCharacter } : {}),
+  ...(authoredPack.chat ? { chat: authoredPack.chat } : {}),
   theme: { file: 'theme.json', name: theme.name, periods: Object.keys(theme.periods ?? {}) },
   assets: authoredPack.assets ?? {
     dir: 'assets',

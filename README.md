@@ -77,12 +77,20 @@ LLM_PROVIDER=anthropic LLM_MODEL=claude-sonnet-4-5
 
 **未实测项（如实标注）**：本仓库的开发环境没有真实 LLM key，DeepSeek/OpenAI/Anthropic 的真实调用**尚未实测**——适配器的请求构造、响应解析、校验与修复重试由 mock-fetch 单测覆盖，结构化输出完整率与叙事质量未经真实模型验证。自测步骤：填入任一家 key 启动，从门槛走完接待到登车（或 malena 走进广场），再推进 5–10 幕，核对停链等待、3 选项、关系/冲突页、存档读档；若频繁出现「这一幕没能成立」，多半是模型结构化输出不达标，换更强的模型。
 
+## 角色聊天（近景特写）
+
+pack 可以声明可近距离交谈的角色（`pack.json` 作者层 `chat.characters` + `theme.json` 的 `ui.chat` 文案与表情素材路径）。西部世界 pack 里是 Angela、Dolores Abernathy、Clementine Pennyfeather、Maeve Millay 与 Teddy Flood：关系页各自的详情与舞台顶栏（按当前场景在场者匹配、多位选人）都有入口，进入后是近景特写——一张完整生成的竖图（人物尺寸与原方形近景一致、向下续到腰胯，背景是原图自带的场景：接待大厅、门廊晨光、酒馆钢琴边、Mariposa 吧台、甜水镇主街黄昏），十种表情同底图只改面部（另有闭眼帧眨眼），逐句回复、表情随句切换、磨砂气泡、小动作。**不需要实时生图**：表情是 pack 素材，LLM 只走现有的纯文本 `complete(messages, schema)`，任何一家适配器都能跑。
+
+聊天里的人就是当前旅程的同一个人：喂完整公开档案、当前关系状态、共同记忆与未了承诺；对方在当前场景里时再带当前场景与最近剧情，开场承接眼下局面，不在场时则只带其自己的共同记忆、未了承诺、对你的印象、上次同场与大致日期时段，开场承接上次见面——你此刻在哪、刚发生了什么，对方无从得知（剧情自上次交谈后推进过、离开超过 30 分钟或跨日/跨时段都新开场；未推进的短间隔重播最后一轮）。聊天不推进世界时间、不触发互锁、不生成新幕；上一幕之后聊过的话，下一幕推进时全部带进提示词（和谁聊的都带，不限在场者）；更早的交谈靠稀疏结算落同一账本的承诺、印象与记忆承接。聊天历史存在旅程状态里，存档/读档随旅程分叉。没有表情素材的 pack（如 malena）不显示入口，照常游玩。
+
+表情图为 AI 生成（`packs/westworld/assets/angela-chat/`、`packs/westworld/assets/dolores-chat/`、`packs/westworld/assets/clementine-chat/`、`packs/westworld/assets/maeve-chat/` 与 `packs/westworld/assets/teddy-chat/`，各自以确认的基准竖图为底只改面部，闭眼帧同法）。注意：二进制素材无法经 GitHub 连接器推送，新增/替换表情图后需在 GitHub 网页端手动上传到对应的 `packs/westworld/assets/*-chat/` 目录。
+
 ## 结构
 
 ```
 packages/engine   引擎核心（纯逻辑：提示词组装、稀疏结算、闸门、互锁、升档、账本）
 packages/server   HTTP API + SQLite + 待处理轮次恢复 + 访问令牌/CORS
-packages/web      前端：原空间 React 界面骨架，世界文案/主题全读 pack 配置
+packages/web      前端：原空间 React 界面骨架（含角色聊天近景视图），世界文案/主题全读 pack 配置
 packages/web-neutral  无主题 pack 的中性默认界面（原生 JS，无构建）
 packages/llm      LLM 适配层（OpenAI 兼容 / Anthropic / mock）
 packs/westworld   首发世界包（档案、种子、主题层、场景图）

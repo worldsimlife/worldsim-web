@@ -54,6 +54,8 @@ export const api = {
   deleteJourney: (args: object) => call("deleteJourney", args),
   receptionTurn: (args: object) => call("receptionTurn", args),
   startJourney: (args: object) => call("startJourney", args),
+  openChat: (args: object) => call("openChat", args),
+  chatTurn: (args: object) => call("chatTurn", args),
 };
 
 export type ApiResponse<T, K extends keyof T> = Awaited<ReturnType<T[K]>>;

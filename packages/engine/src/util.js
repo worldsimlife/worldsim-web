@@ -34,6 +34,7 @@ export function basisInNarration(basis, narration) {
 // share most of their characters, plus a few common synonym swaps.
 const SYNONYMS = [
   [/明日|翌日/g, '明天'],
+  [/明早/g, '明天早上'],
   [/今晚|今夜/g, '今晚'],
   [/进镇|入镇|去镇上|到镇上|回镇上/g, '进镇'],
   [/一定|必定|肯定/g, '一定'],

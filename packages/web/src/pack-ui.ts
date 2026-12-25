@@ -29,6 +29,68 @@ export interface SceneVisualDef {
   bright?: boolean;
 }
 
+export interface ChatUi {
+  /** 默认聊天角色（接待者）；旅程顶栏按当前场景在场者匹配，
+   *  关系页点谁聊谁，实际对象由调用方传入。 */
+  character: string;
+  /** 其余可聊角色的覆盖配置（表情套/点缀色/文案等），键为角色名；
+   *  未配的字段回落到本层默认。加一位可聊角色 = pack.json 名单
+   *  加一条 + 这里加她的表情套，骨架不用改。 */
+  characters?: Record<string, Partial<Omit<ChatUi, "characters">>>;
+  entryLabel: string;
+  shortLabel: string;
+  backLabel: string;
+  /** 从接待界面进聊天时返回按钮的说法；缺省用 backLabel。 */
+  receptionBackLabel?: string;
+  historyLabel: string;
+  inputLabel: string;
+  inputPlaceholder: string;
+  inputWaitingPlaceholder: string;
+  sendLabel: string;
+  stopLabel?: string;
+  /** 点缀色：发送圆钮与用户气泡的底色，取角色的标志色
+   *  （Angela 是她唇上的砖红）；缺省回落暖棕。 */
+  accent?: string;
+  onAccent?: string;
+  waitingLine: string;
+  emptyInputError: string;
+  turnError: string;
+  retryLabel: string;
+  openingFallback: string;
+  expressions: Record<string, string>;
+  closedEyes: string | null;
+  /** 界面里叫她的名字（档案全名太长时用，如 Dolores Abernathy → Dolores）；
+   *  缺省用 character 本身。文案 {name} 与顶栏都取它。 */
+  displayName?: string;
+  /** 近景构图锚点（竖图内归一化坐标）：左眼落点、显示宽度比、
+   *  形变分带纵向偏移、眨眼遮罩双眼中心与半径。缺省是 Angela
+   *  竖图的实测值；换一位角色的图就按她实测眼位配。 */
+  framing?: {
+    eyeX: number;
+    eyeY: number;
+    widthRatio: number;
+    bandShift: number;
+    blinkEyes: [number, number, number, number][];
+  };
+  /** 聊天底色（CSS background）：与近景原图背景同调，原图背景
+   *  本就虚化，不叠场景虚化层。缺省回落暖灰渐变。 */
+  backdrop?: string;
+  alt: string;
+}
+
+/** 按实际聊天对象解析配置：该角色的覆盖层盖在默认层上，
+ *  文案里的 {name} 换成她的名字。 */
+export function chatUiFor(chat: ChatUi, character: string): ChatUi {
+  const resolved: ChatUi = { ...chat, ...chat.characters?.[character], character };
+  const fill = (s: string) =>
+    s.replaceAll("{name}", resolved.displayName ?? character);
+  return {
+    ...resolved,
+    entryLabel: fill(resolved.entryLabel),
+    inputLabel: fill(resolved.inputLabel),
+  };
+}
+
 export interface PackUi {
   storagePrefix: string;
   hatLabels: { white: string; black: string } | null;
@@ -57,6 +119,9 @@ export interface PackUi {
   reception: {
     wordmark: string;
     speakerName: string;
+    /** 接待场景名/时段（聊天顶栏开场前显示，服务端场景随后覆盖）。 */
+    sceneLabel: string;
+    scenePhase: string;
     heroAsset: string | null;
     heroAlt: string;
     opening: string;
@@ -87,6 +152,9 @@ export interface PackUi {
     brightFade: string; brightInk: string; brightMuted: string;
     darkInk: string; darkMuted: string;
   };
+  /** Close-up character chat; null when the pack ships no expression
+   *  assets (malena) — the entry simply does not appear. */
+  chat: ChatUi | null;
 }
 
 const vars = (
@@ -139,6 +207,8 @@ export const NEUTRAL_PACK_UI: PackUi = {
   reception: {
     wordmark: "WORLDSIM",
     speakerName: "接待者",
+    sceneLabel: "",
+    scenePhase: "清晨",
     heroAsset: null,
     heroAlt: "",
     opening: "门在你身后合上。接待者抬起头，看着你，像在掂量你为何而来。\n\n「欢迎。先别急着决定你要成为谁——告诉我，你希望这次行程把你带到多远？」",
@@ -176,6 +246,7 @@ export const NEUTRAL_PACK_UI: PackUi = {
     brightFade: "#f4efe4", brightInk: "#26221c", brightMuted: "#7a6a4f",
     darkInk: "#f3ead8", darkMuted: "#d8c690",
   },
+  chat: null,
 };
 
 function isObject(v: unknown): v is Record<string, unknown> {

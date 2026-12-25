@@ -5,6 +5,7 @@ import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
 import { scopedStorageKey, type PackUi } from "./pack-ui";
 import { packAssetUrl } from "./pack-assets";
+import { ChatView } from "./Chat";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -189,6 +190,7 @@ export function ReceptionView({
   // 长聊只渲染最近一窗消息，向上翻分段补更早的并保持阅读位置；
   // 发送给服务端的历史本就只带最近 24 条。
   const [visibleCount, setVisibleCount] = useState(30);
+  const [chatOpen, setChatOpen] = useState(false);
   const topSentinelRef = useRef<HTMLDivElement>(null);
   const positionedRef = useRef(false);
   const prevMessageCountRef = useRef(0);
@@ -482,8 +484,9 @@ export function ReceptionView({
       } as CSSProperties}
     >
       <div className="mx-auto w-full max-w-3xl px-5 sm:px-8">
-        {/* 顶栏 */}
-        <div className="flex items-center justify-between gap-3 pt-5">
+        {/* 顶栏：与旅程页同一悬浮顶栏，滚动时一直浮在上面可见可点 */}
+        <div className="sticky top-0 z-20 -mx-5 bg-[var(--rc-bg)]/90 px-5 pb-3 pt-safe backdrop-blur sm:-mx-8 sm:px-8">
+        <div className="flex items-center justify-between gap-3 pt-3">
           <button
             type="button"
             onClick={onBack}
@@ -491,14 +494,27 @@ export function ReceptionView({
           >
             {ui.backLabel}
           </button>
-          <p className="text-[11px] tracking-[0.35em] text-[var(--rc-dim)]">{rc.wordmark}</p>
-          <button
-            type="button"
-            onClick={resetReception}
-            className="shrink-0 text-sm text-[var(--rc-dim)] transition-colors hover:text-[var(--rc-ink)]"
-          >
-            重新开始
-          </button>
+          <p className="hidden text-[11px] tracking-[0.35em] text-[var(--rc-dim)] sm:block">{rc.wordmark}</p>
+          <span className="flex shrink-0 items-center gap-4">
+            {ui.chat && (
+              <button
+                type="button"
+                onClick={() => setChatOpen(true)}
+                disabled={waiting || board.isPending}
+                className="rounded-full border border-[var(--rc-border)] px-4 py-1.5 text-sm transition-colors hover:border-[var(--rc-accent)] hover:text-[var(--rc-accent)] disabled:opacity-50"
+              >
+                {ui.chat.shortLabel}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={resetReception}
+              className="shrink-0 text-sm text-[var(--rc-dim)] transition-colors hover:text-[var(--rc-ink)]"
+            >
+              重新开始
+            </button>
+          </span>
+        </div>
         </div>
 
         {/* 场景图由 pack 素材给出；无素材的 pack 不渲染图，接待照常进行 */}
@@ -634,6 +650,40 @@ export function ReceptionView({
         {/* 页面最末的滚动锚点：滚到这里才是真正拉到底 */}
         <div ref={bottomRef} aria-hidden="true" />
       </div>
+
+      {/* 接待中的近景聊天：同一位她，绑接待会话——她记得刚才接待
+          里说的话，聊出的承诺/印象/记忆登车带入旅程。 */}
+      {chatOpen && ui.chat && (
+        <ChatView
+          ui={ui}
+          packId={packId}
+          journey={{
+            day: 1,
+            phase: rc.scenePhase,
+            location: rc.sceneLabel,
+            sceneTitle: "",
+            guestName: draft.guestName || "你",
+          }}
+          reception={{
+            sessionId: session.sessionId,
+            draft,
+            history: messages.slice(-12).map((m) => ({
+              role: m.role,
+              text: m.text.slice(0, 1500),
+            })),
+            impression: session.impression,
+            legacyAngela: session.sessionId ? undefined : session.legacyAngela,
+          }}
+          onSessionId={(sessionId) =>
+            setSession((prev) =>
+              prev.sessionId === sessionId
+                ? prev
+                : { ...prev, sessionId, legacyAngela: undefined },
+            )
+          }
+          onClose={() => setChatOpen(false)}
+        />
+      )}
     </main>
   );
 }

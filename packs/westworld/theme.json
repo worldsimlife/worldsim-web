@@ -135,6 +135,8 @@
     "reception": {
       "wordmark": "DELOS · WELCOME CENTER",
       "speakerName": "安吉拉",
+      "sceneLabel": "Welcome Center",
+      "scenePhase": "清晨",
       "heroAsset": "welcome-center.webp",
       "heroAlt": "安吉拉立于 Welcome Center 纯白大厅中央：白金色复古波浪盘发、无刘海、砖红色口红，白色高领无袖露背礼服，侧边白色台面上并排放着白帽与黑帽",
       "opening": "入境长廊的尽头，白色大厅安静得能听见自己的心跳。米白墙面上的灯带拉出柔和的光晕，她立于房间中央偏上——白金色的复古波浪盘发一丝不乱，额头完整地露着，蓝色眼睛，砖红色口红；白色高领礼服裹住脖颈，肩与锁骨裸露，面料贴身如第二层皮肤，转身时整片后背在侧光里一览无余。晚香玉的气息先于她的话抵达，温热，绵密，像贴着皮肤开的白花。\n\n「Welcome to Westworld.」她看着你，笑意恰到好处，多一分谄媚，少一分冷淡。「我是安吉拉。先别急着决定你要成为谁——告诉我，你希望这次行程把你带到多远？又有什么，是你不想被带去的地方？」",
@@ -473,7 +475,7 @@
       },
       {
         "asset": "sweetwater.webp",
-        "alt": "黄昏中的甜水镇主街"
+        "alt": "白天里的甜水镇主街"
       }
     ],
     "sceneCaption": {
@@ -482,6 +484,212 @@
       "brightMuted": "#8a6d2f",
       "darkInk": "#f3ead8",
       "darkMuted": "#d8c690"
+    },
+    "chat": {
+      "character": "Angela",
+      "entryLabel": "和 {name} 聊聊",
+      "shortLabel": "聊聊",
+      "backLabel": "← 回到故事",
+      "historyLabel": "交谈记录",
+      "inputLabel": "对 {name} 说",
+      "inputPlaceholder": "对她说点什么…",
+      "inputWaitingPlaceholder": "她在看着你…",
+      "sendLabel": "发送",
+      "stopLabel": "让她停一下",
+      "accent": "#a63a2e",
+      "onAccent": "#fff6f0",
+      "waitingLine": "她在想",
+      "emptyInputError": "说点什么再送出去。",
+      "turnError": "这句话没能递到她面前。点「再说一次」她会接着听，不必重打。",
+      "retryLabel": "再说一次",
+      "openingFallback": "「你来了。」她看着你，声音放得很轻。「坐近一点，慢慢说。」",
+      "expressions": {
+        "neutral": "angela-chat/neutral.webp",
+        "happy": "angela-chat/happy.webp",
+        "laugh": "angela-chat/laugh.webp",
+        "shy": "angela-chat/shy.webp",
+        "surprised": "angela-chat/surprised.webp",
+        "sad": "angela-chat/sad.webp",
+        "angry": "angela-chat/angry.webp",
+        "thinking": "angela-chat/thinking.webp",
+        "troubled": "angela-chat/troubled.webp",
+        "sleepy": "angela-chat/sleepy.webp"
+      },
+      "closedEyes": "angela-chat/closed-eyes.webp",
+      "backdrop": "linear-gradient(180deg, #b9b3a7, #c9c3b6 45%, #ddd6c9)",
+      "alt": "Angela 的近景：白金色复古盘发，蓝眼睛，砖红唇，白高领礼服",
+      "receptionBackLabel": "← 回到接待",
+      "characters": {
+        "Dolores Abernathy": {
+          "displayName": "Dolores",
+          "expressions": {
+            "neutral": "dolores-chat/neutral.webp",
+            "happy": "dolores-chat/happy.webp",
+            "laugh": "dolores-chat/laugh.webp",
+            "shy": "dolores-chat/shy.webp",
+            "surprised": "dolores-chat/surprised.webp",
+            "sad": "dolores-chat/sad.webp",
+            "angry": "dolores-chat/angry.webp",
+            "thinking": "dolores-chat/thinking.webp",
+            "troubled": "dolores-chat/troubled.webp",
+            "sleepy": "dolores-chat/sleepy.webp"
+          },
+          "closedEyes": "dolores-chat/closed-eyes.webp",
+          "accent": "#54697d",
+          "onAccent": "#f4f8fb",
+          "backdrop": "linear-gradient(180deg, #c8b294, #d9c4a3 45%, #e8dcc4)",
+          "alt": "Dolores 的近景：淡金长发散在肩头，蓝眼睛，淡淡雀斑，淡蓝棉麻裙与皮腰带，晨光门廊",
+          "openingFallback": "「你来了。」她抬起头，晨光落在她头发上。「陪我站一会儿吧，镇子还没醒透。」",
+          "framing": {
+            "eyeX": 0.565,
+            "eyeY": 0.234,
+            "widthRatio": 0.873,
+            "bandShift": 0.05,
+            "blinkEyes": [
+              [
+                0.397,
+                0.242,
+                0.057,
+                0.021
+              ],
+              [
+                0.565,
+                0.234,
+                0.063,
+                0.021
+              ]
+            ]
+          }
+        },
+        "Clementine Pennyfeather": {
+          "displayName": "Clementine",
+          "expressions": {
+            "neutral": "clementine-chat/neutral.webp",
+            "happy": "clementine-chat/happy.webp",
+            "laugh": "clementine-chat/laugh.webp",
+            "shy": "clementine-chat/shy.webp",
+            "surprised": "clementine-chat/surprised.webp",
+            "sad": "clementine-chat/sad.webp",
+            "angry": "clementine-chat/angry.webp",
+            "thinking": "clementine-chat/thinking.webp",
+            "troubled": "clementine-chat/troubled.webp",
+            "sleepy": "clementine-chat/sleepy.webp"
+          },
+          "closedEyes": "clementine-chat/closed-eyes.webp",
+          "accent": "#1b6a7d",
+          "onAccent": "#f2f7f5",
+          "backdrop": "linear-gradient(180deg, #2b170c, #3d2010 45%, #54301a)",
+          "alt": "Clementine 的近景：深棕编发盘起，黑蕾丝发髻，祖母绿耳坠，深青绿黑蕾丝裙，倚在 Mariposa 的钢琴边",
+          "openingFallback": "「你来了。」她指尖还搭在琴键上，抬眼看你，笑意带着一点醉。「坐近些，陪我把这支曲子听完。」",
+          "framing": {
+            "eyeX": 0.564,
+            "eyeY": 0.293,
+            "widthRatio": 0.92,
+            "bandShift": 0.05,
+            "blinkEyes": [
+              [
+                0.414,
+                0.273,
+                0.06,
+                0.02
+              ],
+              [
+                0.564,
+                0.293,
+                0.063,
+                0.02
+              ]
+            ]
+          }
+        },
+        "Maeve Millay": {
+          "displayName": "Maeve",
+          "expressions": {
+            "neutral": "maeve-chat/neutral.webp",
+            "happy": "maeve-chat/happy.webp",
+            "laugh": "maeve-chat/laugh.webp",
+            "shy": "maeve-chat/shy.webp",
+            "surprised": "maeve-chat/surprised.webp",
+            "sad": "maeve-chat/sad.webp",
+            "angry": "maeve-chat/angry.webp",
+            "thinking": "maeve-chat/thinking.webp",
+            "troubled": "maeve-chat/troubled.webp",
+            "sleepy": "maeve-chat/sleepy.webp"
+          },
+          "closedEyes": "maeve-chat/closed-eyes.webp",
+          "accent": "#7d1f24",
+          "onAccent": "#fdf0e9",
+          "backdrop": "linear-gradient(180deg, #2a0f0a, #3d1710 45%, #57241a)",
+          "alt": "Maeve 的近景：深色长发盘起，拉丁面孔，暖古铜肤色，酒红黑蕾丝束腰裙与黑色羽毛披肩，倚在 Mariposa 的吧台边",
+          "openingFallback": "「坐吧。」她倚着吧台看你，笑意里带着审视。「在我这儿，先喝一杯，再说你想要什么。」",
+          "framing": {
+            "eyeX": 0.6,
+            "eyeY": 0.263,
+            "widthRatio": 0.95,
+            "bandShift": 0.06,
+            "blinkEyes": [
+              [
+                0.428,
+                0.255,
+                0.06,
+                0.02
+              ],
+              [
+                0.6,
+                0.263,
+                0.06,
+                0.02
+              ]
+            ]
+          }
+        },
+        "Teddy Flood": {
+          "displayName": "Teddy",
+          "expressions": {
+            "neutral": "teddy-chat/neutral.webp",
+            "happy": "teddy-chat/happy.webp",
+            "laugh": "teddy-chat/laugh.webp",
+            "shy": "teddy-chat/shy.webp",
+            "surprised": "teddy-chat/surprised.webp",
+            "sad": "teddy-chat/sad.webp",
+            "angry": "teddy-chat/angry.webp",
+            "thinking": "teddy-chat/thinking.webp",
+            "troubled": "teddy-chat/troubled.webp",
+            "sleepy": "teddy-chat/sleepy.webp"
+          },
+          "closedEyes": "teddy-chat/closed-eyes.webp",
+          "accent": "#7a4a26",
+          "onAccent": "#fdf3e7",
+          "backdrop": "linear-gradient(180deg, #8a6a4a, #a67c52 45%, #c49a68)",
+          "alt": "Teddy 的近景：黑牛仔帽，灰粗呢外套与马甲，深蓝眼睛，站在黄昏的甜水镇主街上",
+          "openingFallback": "「你来了。」他看着你，帽檐下的目光很稳。「路还长，慢慢说，我听着。」",
+          "inputPlaceholder": "对他说点什么…",
+          "inputWaitingPlaceholder": "他在看着你…",
+          "stopLabel": "让他停一下",
+          "waitingLine": "他在想",
+          "turnError": "这句话没能递到他面前。点「再说一次」他会接着听，不必重打。",
+          "framing": {
+            "eyeX": 0.482,
+            "eyeY": 0.294,
+            "widthRatio": 0.98,
+            "bandShift": 0.05,
+            "blinkEyes": [
+              [
+                0.348,
+                0.304,
+                0.055,
+                0.018
+              ],
+              [
+                0.482,
+                0.294,
+                0.058,
+                0.018
+              ]
+            ]
+          }
+        }
+      }
     }
   }
 }

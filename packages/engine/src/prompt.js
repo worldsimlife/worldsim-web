@@ -187,6 +187,59 @@ export function buildPrompt(state, seed, playerAction) {
     for (const m of recentMemories) lines.push(`- 第${m.turn}幕：${m.text}`);
   }
 
+  // Close-up chat echo. Everything said since the last player action
+  // (messages stamped with the current turn) is carried in full, for
+  // whoever it was with — those words were just spoken face to face
+  // and this scene must reckon with all of them, not a tail of four.
+  // Older chat only anchors continuity: a focal character's last few
+  // lines. Beyond that, the memory / promise / impression ledgers fed
+  // above carry the gist. A generous character budget guards the
+  // prompt against a marathon chat between two actions; only then are
+  // the oldest fresh lines dropped, and the prompt says so.
+  const chatNames = [
+    ...focal,
+    ...Object.keys(state.chat ?? {}).filter((name) => !focal.has(name)),
+  ];
+  for (const name of chatNames) {
+    const messages = state.chat?.[name]?.messages;
+    if (!Array.isArray(messages) || !messages.length) continue;
+    const fresh = messages.filter((m) => (m.turn ?? -1) === (state.turn ?? 0));
+    // Focal characters keep at least the last four lines as an anchor;
+    // fresh lines are the newest, so slice(-4) already contains them.
+    const picked = fresh.length >= 4 || !focal.has(name)
+      ? fresh
+      : messages.slice(-4);
+    if (!picked.length) continue;
+    const rendered = [];
+    let budget = 24_000;
+    let dropped = 0;
+    for (let i = picked.length - 1; i >= 0; i -= 1) {
+      const m = picked[i];
+      const text = Array.isArray(m.segments)
+        ? m.segments.map((seg) => seg.text).join('')
+        : (m.text ?? '');
+      if (!text) continue;
+      const line = `${m.role === 'guest' ? state.player.name : name}：${String(text).slice(0, 600)}`;
+      if (line.length > budget && rendered.length) {
+        dropped = i + 1;
+        break;
+      }
+      budget -= line.length;
+      rendered.unshift(line);
+    }
+    if (!rendered.length) continue;
+    lines.push(
+      '',
+      fresh.length
+        ? `【与 ${name} 的近距离交谈（上一幕之后说过的话）】`
+        : `【与 ${name} 的近距离交谈（近）】`,
+    );
+    if (dropped) {
+      lines.push(`（更早的 ${dropped} 句略去，重要事项已在共同记忆与未了承诺中）`);
+    }
+    lines.push(...rendered);
+  }
+
   if (due.length) {
     lines.push('', '【本幕到期的互锁节点（让相关人物入焦，事件自然发生）】');
     for (const node of due) {

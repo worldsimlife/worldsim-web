@@ -69,7 +69,10 @@ export const RECEPTION_SCHEMA = {
 /**
  * Build one reception turn's prompt.
  * input: { history: [{role:'angela'|'guest', text}], message, draft,
- *          turnCount, angela: {affinity, deviation, tier, memories} }
+ *          turnCount, angela: {affinity, deviation, tier, memories,
+ *          note?, promises?, chatLines?} }
+ * chatLines / promises carry a close-up chat held during reception back
+ * into the reception scene: same person, same ledgers, either door.
  * Only the reception character's public archive is fed; engine archives
  * stay partitioned. Returns { system, user } like buildPrompt.
  */
@@ -109,6 +112,15 @@ export function buildReceptionPrompt(seed, input) {
   );
   if (Array.isArray(angela.memories) && angela.memories.length) {
     lines.push(`她记住的事：${angela.memories.slice(-10).join('；')}`);
+  }
+  if (angela.note) lines.push(`她对玩家的印象：${angela.note}`);
+  if (Array.isArray(angela.promises) && angela.promises.length) {
+    lines.push('', '【接待中未了的承诺】');
+    for (const p of angela.promises) lines.push(`- ${p.from} 对 ${p.to}：${p.text}`);
+  }
+  if (Array.isArray(angela.chatLines) && angela.chatLines.length) {
+    lines.push('', '【刚才近距离交谈里说过的话】');
+    for (const line of angela.chatLines.slice(-8)) lines.push(line);
   }
   lines.push('', '【对话历史】');
   for (const m of input?.history ?? []) {

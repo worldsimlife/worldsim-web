@@ -10,3 +10,7 @@ export {
   DEVIATION_CARRY, INTERLOCK_COOLDOWN_TURNS,
 } from './src/constants.js';
 export { buildReceptionPrompt, RECEPTION_SCHEMA } from './src/reception.js';
+export {
+  CHAT_EMOTIONS, CHAT_SCHEMA, buildChatPrompt, applyChatSettlement,
+  chatCharacters, chatConfigFor, chatRecord, chatOpeningDue, chatStoryMark,
+} from './src/chat.js';

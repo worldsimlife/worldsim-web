@@ -253,11 +253,189 @@ async function main() {
       conc1.status === 200 && conc2.status === 200 &&
       conc1.json.result.page.total === 3 && conc2.json.result.page.total === 3,
       `${conc1.text} | ${conc2.text}`);
+    // Character chat: same Angela, same ledgers, no new turn.
+    const chatOpen = await act('openChat', { journeyId: uiJourneyId, character: 'Angela' });
+    check('ui openChat opens with segments + scene',
+      chatOpen.status === 200 && chatOpen.json.result.opening.length >= 2
+        && chatOpen.json.result.messages.length === 1, chatOpen.text);
+    const chatOpenAgain = await act('openChat', { journeyId: uiJourneyId, character: 'Angela' });
+    check('ui openChat does not duplicate opening on re-entry',
+      chatOpenAgain.json.result.opening === null
+        && chatOpenAgain.json.result.messages.length === 1, chatOpenAgain.text);
+    const chatTurn = await act('chatTurn', {
+      journeyId: uiJourneyId, character: 'Angela',
+      message: '答应我，明早陪我去车站', turnId: 'ui-chat-1',
+    });
+    check('ui chatTurn replies with per-sentence segments',
+      chatTurn.status === 200 && chatTurn.json.result.segments.length === 2, chatTurn.text);
+    const chatReplay = await act('chatTurn', {
+      journeyId: uiJourneyId, character: 'Angela',
+      message: '答应我，明早陪我去车站', turnId: 'ui-chat-1',
+    });
+    check('ui chatTurn idempotent by turnId',
+      JSON.stringify(chatReplay.json.result.segments)
+        === JSON.stringify(chatTurn.json.result.segments));
+    const afterChat = await act('getJourney', { id: uiJourneyId });
+    const angelaRel = afterChat.json.result.state.relationships
+      .find((r) => r.name === 'Angela');
+    check('ui chat promise lands in relationship ledger, chat entry flagged',
+      !!angelaRel && angelaRel.chat === true
+        && angelaRel.unfinished.some((u) => u.includes('明早陪他去车站')),
+      JSON.stringify(angelaRel));
+    check('ui chat does not append a turn',
+      afterChat.json.result.page.total === 3,
+      `total=${afterChat.json.result.page.total}`);
     const chron = await act('getChronicleTurns', { journeyId: uiJourneyId });
     check('ui chronicle full text', chron.json.result.total === 3 && chron.json.result.turns[0].narrative.length > 0);
     const uiSaved = await act('saveGame', { journeyId: uiJourneyId, name: '冒烟存档' });
     const forked = await act('loadSave', { saveId: uiSaved.json.result.save.id });
     check('ui loadSave forks a new timeline', forked.json.result.journey.id !== uiJourneyId && forked.json.result.turns.length === 3, forked.text);
+    const forkedChat = await act('openChat', {
+      journeyId: forked.json.result.journey.id, character: 'Angela',
+    });
+    check('ui chat history travels with save/load fork',
+      forkedChat.json.result.messages.length === 3
+        && forkedChat.json.result.opening === null, forkedChat.text);
+    // Second chat character: Dolores is pack-configured the same way.
+    const doloresOpen = await act('openChat', {
+      journeyId: uiJourneyId, character: 'Dolores Abernathy',
+    });
+    check('ui openChat opens Dolores with her own opening',
+      doloresOpen.status === 200 && doloresOpen.json.result.opening.length >= 2
+        && doloresOpen.json.result.character === 'Dolores Abernathy', doloresOpen.text);
+    const doloresTurn = await act('chatTurn', {
+      journeyId: uiJourneyId, character: 'Dolores Abernathy',
+      message: '镇子清晨真安静', turnId: 'ui-dolores-1',
+    });
+    check('ui Dolores chatTurn replies with segments',
+      doloresTurn.status === 200 && doloresTurn.json.result.segments.length >= 1,
+      doloresTurn.text);
+    // Third chat character: Clementine, same pack configuration.
+    const clementineOpen = await act('openChat', {
+      journeyId: uiJourneyId, character: 'Clementine Pennyfeather',
+    });
+    check('ui openChat opens Clementine with her own opening',
+      clementineOpen.status === 200 && clementineOpen.json.result.opening.length >= 2
+        && clementineOpen.json.result.character === 'Clementine Pennyfeather', clementineOpen.text);
+    const clementineTurn = await act('chatTurn', {
+      journeyId: uiJourneyId, character: 'Clementine Pennyfeather',
+      message: '这支曲子叫什么名字', turnId: 'ui-clementine-1',
+    });
+    check('ui Clementine chatTurn replies with segments',
+      clementineTurn.status === 200 && clementineTurn.json.result.segments.length >= 1,
+      clementineTurn.text);
+    // Fourth chat character: Maeve, same pack configuration.
+    const maeveOpen = await act('openChat', {
+      journeyId: uiJourneyId, character: 'Maeve Millay',
+    });
+    check('ui openChat opens Maeve with her own opening',
+      maeveOpen.status === 200 && maeveOpen.json.result.opening.length >= 2
+        && maeveOpen.json.result.character === 'Maeve Millay', maeveOpen.text);
+    const maeveTurn = await act('chatTurn', {
+      journeyId: uiJourneyId, character: 'Maeve Millay',
+      message: '老板娘，给我来一杯', turnId: 'ui-maeve-1',
+    });
+    check('ui Maeve chatTurn replies with segments',
+      maeveTurn.status === 200 && maeveTurn.json.result.segments.length >= 1,
+      maeveTurn.text);
+    // Fifth chat character: Teddy, same pack configuration.
+    const teddyOpen = await act('openChat', {
+      journeyId: uiJourneyId, character: 'Teddy Flood',
+    });
+    check('ui openChat opens Teddy with his own opening',
+      teddyOpen.status === 200 && teddyOpen.json.result.opening.length >= 2
+        && teddyOpen.json.result.character === 'Teddy Flood', teddyOpen.text);
+    const teddyTurn = await act('chatTurn', {
+      journeyId: uiJourneyId, character: 'Teddy Flood',
+      message: 'Teddy，陪我走一段', turnId: 'ui-teddy-1',
+    });
+    check('ui Teddy chatTurn replies with segments',
+      teddyTurn.status === 200 && teddyTurn.json.result.segments.length >= 1,
+      teddyTurn.text);
+    // Story advanced since the last chat: re-entry opens fresh at once,
+    // however short the gap; without advancing it would replay.
+    const forkAdv = await act('advance', {
+      journeyId: forked.json.result.journey.id, action: '走出车站', turnId: 'ui-turn-3',
+    });
+    check('ui fork advance appends a turn', forkAdv.status === 200, forkAdv.text);
+    const reopened = await act('openChat', {
+      journeyId: forked.json.result.journey.id, character: 'Angela',
+    });
+    check('ui openChat regenerates opening after story advances',
+      reopened.json.result.opening !== null
+        && reopened.json.result.messages.length === 4, reopened.text);
+    const reopenedAgain = await act('openChat', {
+      journeyId: forked.json.result.journey.id, character: 'Angela',
+    });
+    check('ui advanced opening does not duplicate on refresh',
+      reopenedAgain.json.result.opening === null
+        && reopenedAgain.json.result.messages.length === 4, reopenedAgain.text);
+    // Reception chat: before boarding, the close-up chat binds to the
+    // reception session; its promise/memory/history board with her.
+    const recChatOpen = await act('openChat', {
+      character: 'Angela',
+      reception: {
+        draft: { guestName: '', hat: null, identity: null, outfit: '', gear: [], gearExcluded: [], desireThreads: ['想看看自己能变成什么样'], desire: '', desireResolved: false },
+        history: [{ role: 'angela', text: '「Welcome to Westworld.」' }, { role: 'guest', text: '你是真的吗？' }],
+        impression: '这位客人在试探这个世界',
+      },
+    });
+    check('ui reception chat opens in the Welcome Center with a session',
+      recChatOpen.status === 200 && !!recChatOpen.json.result.sessionId
+        && recChatOpen.json.result.opening.length >= 2
+        && recChatOpen.json.result.scene.location === 'Welcome Center',
+      recChatOpen.text);
+    const recSessionId = recChatOpen.json.result.sessionId;
+    const recChatTurn = await act('chatTurn', {
+      character: 'Angela', message: '答应我，明早陪我去车站', turnId: 'ui-rec-chat-1',
+      reception: {
+        sessionId: recSessionId,
+        draft: { guestName: '', hat: null, identity: null, outfit: '', gear: [], gearExcluded: [], desireThreads: [], desire: '', desireResolved: false },
+        history: [], impression: '',
+      },
+    });
+    check('ui reception chatTurn replies and keeps the session',
+      recChatTurn.status === 200 && recChatTurn.json.result.segments.length === 2
+        && recChatTurn.json.result.sessionId === recSessionId, recChatTurn.text);
+    const recChatReplay = await act('chatTurn', {
+      character: 'Angela', message: '答应我，明早陪我去车站', turnId: 'ui-rec-chat-1',
+      reception: {
+        sessionId: recSessionId,
+        draft: { guestName: '', hat: null, identity: null, outfit: '', gear: [], gearExcluded: [], desireThreads: [], desire: '', desireResolved: false },
+        history: [], impression: '',
+      },
+    });
+    check('ui reception chatTurn idempotent by turnId',
+      JSON.stringify(recChatReplay.json.result.segments)
+        === JSON.stringify(recChatTurn.json.result.segments));
+    const recAfterChat = await act('receptionTurn', {
+      message: '就白帽吧', history: [], turnCount: 3, turnId: 'ui-rec-chat-2',
+      sessionId: recSessionId,
+      draft: { guestName: '', hat: null, identity: null, outfit: '', gear: [], gearExcluded: [], desireThreads: [], desire: '', desireResolved: false },
+    });
+    check('ui reception continues after chat on the same session',
+      recAfterChat.status === 200 && recAfterChat.json.result.sessionId === recSessionId,
+      recAfterChat.text);
+    const boardedFromChat = await act('startJourney', {
+      guestName: '聊天客', hat: 'white', identity: 'gunslinger', outfit: '深色长外套',
+      gear: [], gearExcluded: [], desireThreads: [],
+      receptionSessionId: recSessionId,
+    });
+    const chatJourney = boardedFromChat.json?.result;
+    const chatAngela = chatJourney?.state.relationships.find((r) => r.name === 'Angela');
+    check('ui reception chat promise + memory board into the journey',
+      boardedFromChat.status === 200 && !!chatAngela
+        && chatAngela.unfinished.some((u) => u.includes('明早陪他去车站') && u.includes('聊天客'))
+        && chatAngela.memories.some((m) => m.includes('近距离交谈')),
+      JSON.stringify(chatAngela));
+    const journeyChat = await act('openChat', {
+      journeyId: chatJourney.journey.id, character: 'Angela',
+    });
+    check('ui reception chat history is the same chat after boarding',
+      journeyChat.status === 200 && journeyChat.json.result.messages.length >= 3
+        && journeyChat.json.result.messages.some((m) => m.location === 'Welcome Center'),
+      journeyChat.text);
+
     const earlier = await act('getEarlierTurns', { journeyId: uiJourneyId, beforeIdx: 1, limit: 20 });
     check('ui getEarlierTurns pages back', earlier.json.result.turns.length === 1 && earlier.json.result.turns[0].idx === 0);
   } finally {
@@ -285,6 +463,7 @@ async function main() {
         JSON.stringify(ui?.threshold));
       check('malena ui has no westworld copy',
         !JSON.stringify(ui).includes('Westworld') && !JSON.stringify(ui).includes('安吉拉'));
+      check('malena has no chat entry (no expression assets)', !ui?.chat);
       const rec = await act2('receptionTurn', {
         message: '我来看看这个镇子', history: [], turnCount: 1, turnId: 'malena-1',
         draft: { guestName: '', hat: null, identity: null, outfit: '', gear: [], gearExcluded: [], desireThreads: [], desire: '', desireResolved: false },

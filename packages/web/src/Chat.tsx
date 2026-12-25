@@ -1,0 +1,1119 @@
+// 角色聊天：镜头推近到她脸上。原图背景本就虚化，不叠场景图
+// 虚化层、也不做椭圆羽化光圈——近景表情套（同底图只改面部）的
+// 自身背景向四边延伸铺满全屏（shader 边缘延展+渐糊），画面不
+// 露平坦底色带。逐句回复、表情随句切换、磨砂
+// 玻璃累积气泡、局部形变小动作与眨眼——与独立角色聊天空间同一
+// 套呈现，只是这里的她就是旅程里的同一个人，账本也同一份。
+// pack 没有表情素材时 ui.chat 为 null，入口根本不出现。
+// 两个入口、同一位她：旅程中绑 journeyId；接待中（尚未登车）绑
+// reception 会话——接待对话与草稿喂给她，聊天结算的承诺/印象/记忆
+// 随登车带入旅程，回到接待她也记得近距离说过的话。
+
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
+import type { Actions } from "../../server/src/actions";
+import { api, type ApiResponse } from "./api";
+import { chatUiFor, scopedStorageKey, type ChatUi, type PackUi } from "./pack-ui";
+import { packAssetUrl } from "./pack-assets";
+
+const FIELDS = actionFields<typeof Actions>();
+
+type OpenChat = ApiResponse<typeof api, "openChat">;
+type ChatMessage = OpenChat["messages"][number];
+type Segment = { emotion: string; text: string };
+
+const EMOTIONS = [
+  "neutral", "happy", "laugh", "shy", "surprised",
+  "sad", "angry", "thinking", "troubled", "sleepy",
+] as const;
+type Emotion = (typeof EMOTIONS)[number];
+
+const REST_AFTER = 2_500; // 末句表情停留约 2.5s 再淡回平静
+// 表情交叉淡化统一约 800ms（原回落平静的节奏）：逐句切换也用
+// 同一套平滑过渡，不再快切；每句停留至少 1.1s，淡化走得完。
+const EXPRESSION_FADE = 800;
+const REPLAY_MIN_GAP = 3 * 60_000; // 离开不足约 3 分钟再进不重播
+
+function readingTime(text: string): number {
+  return Math.max(1_100, 550 + text.length * 95);
+}
+
+// 顶栏中间标题不靠文字阴影衬托（显得脏）：采样近景素材顶部
+// 中央带（标题实际落点）的平均色，在深棕与奶油两色里取对比
+// 度高者——白厅用深字、暖色门廊用浅字，新角色素材自动生效。
+const TITLE_DARK = "#3d2f22";
+const TITLE_LIGHT = "#f8f1e2";
+const titleColorCache = new Map<string, string>();
+function relativeLuminance(r: number, g: number, b: number): number {
+  const f = (c: number) => {
+    const s = c / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+}
+function useTitleColor(neutralUrl: string | null): string {
+  const [color, setColor] = useState(
+    () => (neutralUrl ? titleColorCache.get(neutralUrl) : undefined) ?? TITLE_DARK,
+  );
+  useEffect(() => {
+    if (!neutralUrl) return;
+    const cached = titleColorCache.get(neutralUrl);
+    if (cached) {
+      setColor(cached);
+      return;
+    }
+    let alive = true;
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 36;
+        canvas.height = 4;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(
+          img,
+          img.naturalWidth * 0.32, 0,
+          img.naturalWidth * 0.36, img.naturalHeight * 0.04,
+          0, 0, 36, 4,
+        );
+        const data = ctx.getImageData(0, 0, 36, 4).data;
+        let r = 0, g = 0, b = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          r += data[i] ?? 0;
+          g += data[i + 1] ?? 0;
+          b += data[i + 2] ?? 0;
+        }
+        const n = data.length / 4;
+        const bg = relativeLuminance(r / n, g / n, b / n);
+        const dark = relativeLuminance(0x3d, 0x2f, 0x22);
+        const light = relativeLuminance(0xf8, 0xf1, 0xe2);
+        const picked =
+          (bg + 0.05) / (dark + 0.05) >= (light + 0.05) / (bg + 0.05)
+            ? TITLE_DARK
+            : TITLE_LIGHT;
+        titleColorCache.set(neutralUrl, picked);
+        if (alive) setColor(picked);
+      } catch {
+        // 采样失败就保持深字，不拿阴影兜底。
+      }
+    };
+    img.src = neutralUrl;
+    return () => {
+      alive = false;
+    };
+  }, [neutralUrl]);
+  return color;
+}
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+function newTurnId(): string {
+  const uuid = globalThis.crypto?.randomUUID?.();
+  return uuid ?? `chat_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+}
+function localTime() {
+  return { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+}
+function messageSegments(m: ChatMessage): Segment[] {
+  return (m.segments ?? []).map((s) => ({ emotion: s.emotion, text: s.text }));
+}
+
+export interface ReceptionChatTarget {
+  sessionId?: string;
+  draft: {
+    guestName: string;
+    hat: "white" | "black" | null;
+    identity: string | null;
+    outfit: string;
+    gear: string[];
+    gearExcluded: string[];
+    desireThreads: string[];
+    desire: string;
+    desireResolved: boolean;
+  };
+  history: { role: "angela" | "guest"; text: string }[];
+  impression: string;
+  legacyAngela?: {
+    affinity: number;
+    deviation: number;
+    tier: "脚本" | "漂移" | "觉醒" | "变质";
+    memories: string[];
+  };
+}
+
+export function ChatView({
+  ui,
+  packId,
+  journeyId,
+  journey,
+  character,
+  reception,
+  onSessionId,
+  onClose,
+}: {
+  ui: PackUi;
+  packId: string;
+  /** 旅程中聊天绑旅程；接待中聊天不传，改传 reception。 */
+  journeyId?: string;
+  /** 聊天对象：旅程顶栏按当前场景匹配、关系页点谁聊谁；
+   *  接待中不传，就是接待者本人。 */
+  character?: string;
+  journey: { day: number; phase: string; location: string; sceneTitle: string; guestName: string };
+  reception?: ReceptionChatTarget;
+  /** 接待聊天建/续会话后回告 sessionId，登车时绑同一会话带入。 */
+  onSessionId?: (sessionId: string) => void;
+  onClose: () => void;
+}) {
+  const sessionIdRef = useRef(reception?.sessionId);
+  const receptionArg = () =>
+    reception
+      ? { ...reception, sessionId: sessionIdRef.current }
+      : undefined;
+  const noteSessionId = (id: string | null | undefined) => {
+    if (id && id !== sessionIdRef.current) {
+      sessionIdRef.current = id;
+      onSessionId?.(id);
+    }
+  };
+  const chat = chatUiFor(ui.chat as ChatUi, character ?? (ui.chat as ChatUi).character);
+  const titleColor = useTitleColor(packAssetUrl(packId, chat.expressions.neutral));
+  const queryClient = useQueryClient();
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [scene, setScene] = useState({
+    day: journey.day, phase: journey.phase,
+    location: journey.location, sceneTitle: journey.sceneTitle,
+  });
+  const [emotion, setEmotion] = useState<Emotion>("neutral");
+  const [lines, setLines] = useState<string[]>([]);
+  const [mood, setMood] = useState<"idle" | "waiting" | "speaking">("waiting");
+  const [text, setText] = useState("");
+  // 已送出、她还没开口时，你的话先浮在输入框上方（砖红气泡，
+  // 与独立聊天空间同一形态）；回复一开始就退场。
+  const [pendingText, setPendingText] = useState("");
+  const [error, setError] = useState("");
+  const [failed, setFailed] = useState<{ message: string; turnId: string } | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const runRef = useRef(0);
+  const currentSegmentsRef = useRef<Segment[]>([]);
+  const restTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const openedRef = useRef(false);
+  const bubbleRef = useRef<HTMLDivElement>(null);
+
+  const begin = () => {
+    const run = ++runRef.current;
+    clearTimeout(restTimer.current);
+    return () => run === runRef.current;
+  };
+
+  const scheduleRest = () => {
+    clearTimeout(restTimer.current);
+    restTimer.current = setTimeout(() => {
+      setEmotion("neutral");
+    }, REST_AFTER);
+  };
+
+  async function saySegments(segments: Segment[]) {
+    currentSegmentsRef.current = segments;
+    const live = begin();
+    const shown: string[] = [];
+    for (const seg of segments) {
+      if (!live()) return;
+      shown.push(seg.text);
+      setMood("speaking");
+      setEmotion((EMOTIONS as readonly string[]).includes(seg.emotion)
+        ? (seg.emotion as Emotion) : "neutral");
+      setLines([...shown]);
+      await sleep(readingTime(seg.text));
+      if (!live()) return;
+    }
+    setMood("idle");
+    setLines(segments.map((s) => s.text));
+    scheduleRest();
+  }
+
+  function showFull(segments: Segment[]) {
+    currentSegmentsRef.current = segments;
+    begin();
+    const last = segments[segments.length - 1];
+    setMood("idle");
+    setLines(segments.map((s) => s.text));
+    if (last) {
+      setEmotion((EMOTIONS as readonly string[]).includes(last.emotion)
+        ? (last.emotion as Emotion) : "neutral");
+      scheduleRest();
+    }
+  }
+
+  // 她逐句说时点气泡或按停止圆钮：整段立刻完整呈现，表情照常回落。
+  function stopSpeaking() {
+    if (mood !== "speaking") return;
+    begin();
+    setMood("idle");
+    setLines(currentSegmentsRef.current.map((s) => s.text));
+    scheduleRest();
+  }
+
+  // 进入：问服务端要不要她先开口（首次、离开>30分钟、跨日/跨时段
+  // 才生成新开场且入记录；刷新不重复）。不需要时重播她最后一轮，
+  // 离开不足约 3 分钟则直接显示全文；主动刷新照常重播。
+  useEffect(() => {
+    if (openedRef.current) return;
+    openedRef.current = true;
+    const entryKey = scopedStorageKey(
+      ui.storagePrefix,
+      `chat-last-entry-${journeyId ?? "reception"}`,
+    );
+    let previousEntry: number | null = null;
+    try {
+      previousEntry = Number(localStorage.getItem(entryKey)) || null;
+      localStorage.setItem(entryKey, String(Date.now()));
+    } catch { /* storage unavailable */ }
+    let forceReplay = false;
+    try {
+      const nav = performance.getEntriesByType("navigation")[0] as
+        PerformanceNavigationTiming | undefined;
+      forceReplay = nav?.type === "reload";
+    } catch { /* ignore */ }
+
+    void (async () => {
+      try {
+        const data = await api.openChat({
+          journeyId, character: chat.character,
+          reception: receptionArg(), ...localTime(),
+        });
+        noteSessionId(data.sessionId);
+        setMessages(data.messages);
+        setScene(data.scene);
+        if (journeyId) {
+          void queryClient.invalidateQueries({ queryKey: ["journey", journeyId] });
+        }
+        if (data.opening && data.opening.length > 0) {
+          await saySegments(data.opening.map((s) => ({ emotion: s.emotion, text: s.text })));
+          return;
+        }
+        const last = [...data.messages].reverse()
+          .find((m) => m.role === "character" && (m.segments?.length ?? 0) > 0);
+        if (!last) {
+          setMood("idle");
+          setLines([chat.openingFallback]);
+          return;
+        }
+        const segments = messageSegments(last);
+        const veryShort = previousEntry !== null
+          && Date.now() - previousEntry < REPLAY_MIN_GAP;
+        if (veryShort && !forceReplay) showFull(segments);
+        else await saySegments(segments);
+      } catch {
+        setMood("idle");
+        setEmotion("happy");
+        setLines([chat.openingFallback]);
+        scheduleRest();
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 气泡内平滑滚到最新一句。
+  useEffect(() => {
+    const el = bubbleRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [lines]);
+
+  const send = useMutation({
+    mutationFn: (vars: { message: string; turnId: string }) =>
+      api.chatTurn({
+        journeyId, character: chat.character,
+        message: vars.message, turnId: vars.turnId,
+        reception: receptionArg(), ...localTime(),
+      }),
+    onSuccess: async (data) => {
+      setFailed(null);
+      setError("");
+      setPendingText("");
+      setScene(data.scene);
+      noteSessionId(data.sessionId);
+      // 承诺/印象/记忆已落同一账本：关系页与旅程页随之更新。
+      // 接待中则落接待会话账本，登车带入，回到接待她记得。
+      if (journeyId) {
+        void queryClient.invalidateQueries({ queryKey: ["journey", journeyId] });
+        void queryClient.invalidateQueries({ queryKey: ["home"] });
+      }
+      const segments = data.segments.map((s) => ({ emotion: s.emotion, text: s.text }));
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `local-guest-${Date.now()}`, role: "guest", kind: "guest",
+          text: lastSentRef.current, segments: null,
+          at: new Date().toISOString(), day: data.scene.day,
+          phase: data.scene.phase, location: data.scene.location, turn: 0,
+        } as ChatMessage,
+        {
+          id: `local-reply-${Date.now()}`, role: "character", kind: "reply",
+          text: null, segments: data.segments,
+          at: new Date().toISOString(), day: data.scene.day,
+          phase: data.scene.phase, location: data.scene.location, turn: 0,
+        } as ChatMessage,
+      ]);
+      await saySegments(segments);
+    },
+    onError: (_e, vars) => {
+      setPendingText("");
+      setMood("idle");
+      setEmotion("troubled");
+      setFailed(vars);
+      setError(chat.turnError);
+      scheduleRest();
+    },
+  });
+  const lastSentRef = useRef("");
+
+  function submit(message: string, turnId = newTurnId()) {
+    const trimmed = message.trim();
+    if (!trimmed) {
+      setError(chat.emptyInputError);
+      return;
+    }
+    if (send.isPending) return;
+    setError("");
+    setFailed(null);
+    lastSentRef.current = trimmed;
+    setPendingText(trimmed);
+    begin();
+    setMood("waiting");
+    setEmotion("thinking");
+    setLines([]);
+    send.mutate({ message: trimmed, turnId });
+  }
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    // 她还没回话时回车不送出，草稿留着，不被清空。
+    if (mood === "waiting" || send.isPending) return;
+    const value = text;
+    setText("");
+    submit(value);
+  }
+
+  const expressionUrl = (e: Emotion) => packAssetUrl(packId, chat.expressions[e]);
+  const busy = mood === "waiting" || send.isPending;
+  // 点缀色取角色的标志色（Angela 是砖红唇），发送圆钮与用户气泡同色。
+  const accent = chat.accent ?? "#a35d2a";
+  const onAccent = chat.onAccent ?? "#fff8ec";
+  const hasDraft = text.trim() !== "";
+  // 她说话时输入框空着，圆钮是停止；打了字就变回发送。
+  const canStop = mood === "speaking" && !hasDraft;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 overflow-hidden text-[#f5ecdc]"
+      role="dialog"
+      aria-label={chat.entryLabel}
+      // 底色只是图加载前的兜底：近景自身背景延展铺满全屏，
+      // 不叠场景虚化层，边缘也不羽化成一圈光晕。
+      style={{ background: chat.backdrop ?? "linear-gradient(180deg, #b9b3a7, #c9c3b6 45%, #ddd6c9)" }}
+    >
+      {/* 前景：近景特写 */}
+      <ChatPerson
+        chat={chat}
+        packId={packId}
+        emotion={emotion}
+        speaking={mood === "speaking"}
+        idle={mood === "idle"}
+        expressionUrl={expressionUrl}
+      />
+
+      <div className="relative flex h-full flex-col">
+        <div className="flex items-center justify-between gap-3 px-5 pt-safe sm:px-8">
+          <button
+            type="button"
+            onClick={onClose}
+            className="mt-3 shrink-0 rounded-full bg-black/30 px-4 py-1.5 text-sm text-[#f5ecdc] backdrop-blur transition-colors hover:bg-black/45"
+          >
+            {reception ? (chat.receptionBackLabel ?? chat.backLabel) : chat.backLabel}
+          </button>
+          <p
+            className="mt-3 min-w-0 truncate text-center font-serif text-sm transition-colors duration-300"
+            style={{ color: titleColor }}
+          >
+            {chat.displayName ?? chat.character} · 第{scene.day}天{scene.phase} · {scene.location}
+          </p>
+          <button
+            type="button"
+            onClick={() => setHistoryOpen(true)}
+            className="mt-3 shrink-0 rounded-full bg-black/30 px-4 py-1.5 text-sm text-[#f5ecdc] backdrop-blur transition-colors hover:bg-black/45"
+          >
+            {chat.historyLabel}
+          </button>
+        </div>
+
+        {/* 脸占上半部。气泡槽高固定、底边贴输入框：气泡向上长
+            但顶边最高也停在下巴下方、留一截脖子（碰到下巴就
+            太高了），槽高足够整段完整显示，只有极长回复才在
+            气泡内平滑滚动；短回复贴着输入框，不在中间留一截空。 */}
+        <div className="min-h-[34svh] flex-1" />
+
+        <div className="mx-auto w-full max-w-2xl px-5 pb-safe sm:px-8">
+          <div className="flex h-[27svh] items-end">
+          {pendingText && mood === "waiting" ? (
+            /* 等她回复时先不显示她的气泡：你刚说的话以砖红气泡
+               独立显示在槽里右侧，回复一开始她的气泡再衔接进来，
+               两者不重叠。key 不同是让两个气泡各自挂载：共用
+               DOM 节点时，场景主题的全局颜色过渡会把点缀色底
+               和白字慢慢褪到她的气泡上，出现时先是一块粉。 */
+            <div key="pending" role="status" className="flex w-full justify-end">
+              <p
+                className="line-clamp-3 max-w-[84%] overflow-hidden rounded-[18px] rounded-br-[5px] px-[15px] py-[9px] text-sm leading-relaxed [overflow-wrap:anywhere]"
+                style={{ background: accent, color: onAccent }}
+              >
+                {pendingText}
+              </p>
+            </div>
+          ) : (
+          <div
+            key="reply"
+            ref={bubbleRef}
+            aria-live="polite"
+            onClick={stopSpeaking}
+            className="max-h-full w-full overflow-y-auto scroll-smooth rounded-[18px] px-5 py-3.5 text-left [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            style={{
+              // 原来的半透明暖白玻璃：她被盖住的裙身轮廓透得出来，
+              // 文字靠玻璃底衬可读，不靠把底压实。brightness 抬一档
+              // 是因为这里底是剧情场景（夜里偏暗），独立聊天空间的
+              // 白厅不需要。
+              background: "linear-gradient(155deg, rgba(255,255,255,0.42), rgba(252,246,236,0.30))",
+              border: "1px solid rgba(255,255,255,0.75)",
+              backdropFilter: "blur(9px) saturate(1.08) brightness(1.12)",
+              WebkitBackdropFilter: "blur(9px) saturate(1.08) brightness(1.12)",
+              boxShadow: "0 10px 30px rgba(96,76,52,0.10), inset 0 1px 0 rgba(255,255,255,0.7)",
+            }}
+          >
+            {mood === "waiting" ? (
+              <span role="status" aria-label={chat.waitingLine} className="font-serif text-[17px] text-[#a08a6c]">
+                <span className="pulse-dot">·</span>
+                <span className="pulse-dot" style={{ animationDelay: "0.2s" }}>·</span>
+                <span className="pulse-dot" style={{ animationDelay: "0.4s" }}>·</span>
+              </span>
+            ) : (
+              <p className="font-serif text-[17px] leading-[1.85] text-[#453a2e]">
+                {lines.map((line, i) => (
+                  <span
+                    key={i}
+                    className={mood === "speaking" && i < lines.length - 1 ? "opacity-70" : undefined}
+                  >
+                    {line}
+                  </span>
+                ))}
+              </p>
+            )}
+          </div>
+          )}
+          </div>
+
+          {error && (
+            <div role="status" className="mt-3 flex w-fit items-center gap-4 rounded-full bg-black/35 px-4 py-2 text-sm text-[#ffd9c9] backdrop-blur">
+              <p>{error}</p>
+              {failed && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => submit(failed.message, failed.turnId)}
+                  className="shrink-0 rounded-full border border-white/40 px-4 py-1.5 text-[#f5ecdc] disabled:opacity-50"
+                >
+                  {chat.retryLabel}
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* 输入区与独立聊天空间同一形态：输入框和发送圆钮同在
+              一个玻璃胶囊里，圆钮是她唇上的砖红。聚焦高亮加在
+              整个胶囊的外边缘（黄铜边 + 外光晕），文本框本身
+              不带边框——宿主给输入框的矩形焦点框用 ! 去掉。 */}
+          <div className="relative py-4">
+            <form
+              onSubmit={onSubmit}
+              className="flex items-center gap-1 rounded-full border border-white/60 p-[5px] shadow-[0_10px_30px_rgba(96,76,52,0.16),inset_0_1px_0_rgba(255,255,255,0.65)] transition-[border-color,box-shadow] duration-200 focus-within:border-[#b08d57] focus-within:shadow-[0_10px_30px_rgba(96,76,52,0.16),inset_0_1px_0_rgba(255,255,255,0.65),0_0_0_3px_rgba(176,141,87,0.22)]"
+              style={{
+                background: "linear-gradient(155deg, rgba(255,255,255,0.44), rgba(252,246,236,0.30))",
+                backdropFilter: "blur(10px) saturate(1.1) brightness(1.12)",
+                WebkitBackdropFilter: "blur(10px) saturate(1.1) brightness(1.12)",
+              }}
+            >
+              <label htmlFor="chat-input" className="sr-only">
+                {chat.inputLabel}
+              </label>
+              <input
+                id="chat-input"
+                {...FIELDS.chatTurn.message}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  // 输入法选词的回车不发送。
+                  if (e.key === "Enter" && e.nativeEvent.isComposing) e.preventDefault();
+                }}
+                placeholder={mood === "waiting" ? chat.inputWaitingPlaceholder : chat.inputPlaceholder}
+                enterKeyHint="send"
+                autoComplete="off"
+                className="h-11 min-w-0 flex-1 rounded-full border-0! bg-transparent! pr-2 pl-4 text-base text-[#453a2e] shadow-none! outline-none! placeholder:text-[#8a7554] focus:border-0! focus:shadow-none! focus:outline-none! focus-visible:outline-none!"
+              />
+              {canStop ? (
+                <button
+                  key="stop"
+                  type="button"
+                  onClick={stopSpeaking}
+                  aria-label={chat.stopLabel ?? "让她停一下"}
+                  className="grid h-11 w-11 shrink-0 place-items-center rounded-full transition-transform active:scale-95"
+                  style={{ background: accent, color: onAccent }}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true" className="h-[22px] w-[22px] fill-current">
+                    <rect x="5.5" y="5.5" width="13" height="13" rx="3" />
+                  </svg>
+                </button>
+              ) : (
+                <button
+                  key="send"
+                  type="submit"
+                  disabled={!hasDraft || busy}
+                  aria-label={chat.sendLabel}
+                  className="grid h-11 w-11 shrink-0 place-items-center rounded-full transition-[background-color,color,transform] active:scale-95 disabled:cursor-default disabled:active:scale-100"
+                  style={
+                    !hasDraft || busy
+                      ? { background: "rgba(120,100,76,0.08)", color: "#8a7f70" }
+                      : { background: accent, color: onAccent }
+                  }
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                    className="h-[22px] w-[22px] fill-none stroke-current"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M12 19V6M6.5 11 12 5.5 17.5 11" />
+                  </svg>
+                </button>
+              )}
+            </form>
+          </div>
+        </div>
+      </div>
+
+      {historyOpen && (
+        <div className="absolute inset-0 z-10 flex items-end justify-center bg-black/55 sm:items-center" role="dialog" aria-label={chat.historyLabel}>
+          <div className="flex max-h-[78svh] w-full max-w-2xl flex-col rounded-t-3xl bg-[#fffaf0] px-5 text-[#2b2118] sm:rounded-3xl sm:px-7">
+            <div className="flex shrink-0 items-center justify-between py-4">
+              <h2 className="font-serif text-lg font-black">{chat.historyLabel}</h2>
+              <button
+                type="button"
+                onClick={() => setHistoryOpen(false)}
+                aria-label="关闭交谈记录"
+                className="rounded-full border border-[#dcc9a3] px-3.5 py-1.5 text-sm text-[#7a6248]"
+              >
+                关闭
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pb-safe">
+              {messages.length === 0 && (
+                <p className="py-8 text-center font-serif text-sm text-[#8a7554]">
+                  还没有交谈记录。
+                </p>
+              )}
+              {messages.map((m) => (
+                <div key={m.id} className={m.role === "guest" ? "text-right" : "text-left"}>
+                  <p className="text-[11px] tracking-wide text-[#a08a68]">
+                    {m.role === "guest" ? journey.guestName : (chat.displayName ?? chat.character)}
+                    {" · "}第{m.day}天{m.phase} · {m.location}
+                  </p>
+                  {m.role === "guest" ? (
+                    <p
+                      className="mt-1 inline-block max-w-[84%] rounded-[18px] rounded-br-[5px] px-[15px] py-[9px] text-left text-sm leading-relaxed [overflow-wrap:anywhere]"
+                      style={{ background: accent, color: onAccent }}
+                    >
+                      {m.text}
+                    </p>
+                  ) : (
+                    <p className="mt-0.5 font-serif text-[15px] leading-relaxed">
+                      {messageSegments(m).map((s) => s.text).join("")}
+                    </p>
+                  )}
+                  {m.role === "character" && (m.segments?.length ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHistoryOpen(false);
+                        void saySegments(messageSegments(m));
+                      }}
+                      className="mt-1 text-xs text-[#a35d2a] underline-offset-4 hover:underline"
+                    >
+                      再听她说一遍
+                    </button>
+                  )}
+                </div>
+              ))}
+              <div className="pb-6" />
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ================= 近景人物层 =================
+   WebGL 位移场局部形变：呼吸时肩颈微升、头带延迟轻晃、裙身滞后，
+   位移 1-2px 量级，相位连续无循环接缝；眨眼用闭眼帧的眼部区域
+   羽化叠加；表情切换在 shader 里交叉淡化（逐句与回落平静统一
+   约 800ms 平滑过渡）；完整竖图（1088×2368）按人脸锚点对齐旧方形
+   构图——头发宽度、眼睛落点与之前一致，气泡相对位置不变，
+   礼服自然向下续到气泡与输入框之后；图外仅剩顶边一条窄带，
+   由原图边缘像素延展渐糊。测试期十个表情暂共用这一张。
+   WebGL 不可用或减少动效时静态图照常显示。 */
+
+const VERT = `
+attribute vec2 aPos;
+varying vec2 vP;
+void main() {
+  vP = vec2(aPos.x * 0.5 + 0.5, 0.5 - aPos.y * 0.5);
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}
+`;
+
+const FRAG = `
+precision highp float;
+varying vec2 vP;
+uniform sampler2D uTexA;
+uniform sampler2D uTexB;
+uniform sampler2D uTexC;
+uniform sampler2D uTexTo;
+uniform sampler2D uClosed;
+uniform vec4 uRect;
+uniform vec3 uWeights;
+uniform float uFade;
+uniform float uBreath;
+uniform float uBreathLate;
+uniform float uSway;
+uniform float uSkirt;
+uniform float uAmp;
+uniform float uBlink;
+uniform vec4 uEye1;
+uniform vec4 uEye2;
+uniform float uBandShift;
+
+float band(float v, float a, float b, float c, float d) {
+  return smoothstep(a, b, v) * smoothstep(d, c, v);
+}
+
+void main() {
+  vec2 uv = (vP - uRect.xy) / uRect.zw;
+  vec2 cuv = clamp(uv, vec2(0.0), vec2(1.0));
+  float dist = length(uv - cuv);
+  float v = cuv.y;
+  // 竖图 UV：脸在上部（发顶 0.02、眼 0.21-0.23、下巴 0.36），
+  // 衣领 0.39-0.44，肩 0.44-0.52，胸 0.50-0.65。分带与幅度
+  // 对照独立 Angela 聊天空间的 PersonCanvas：头整块刚性微晃
+  // （下巴以上权重全满、颈部渐变，不让下颌滞后额头剪切脸），
+  // 呼吸扩胸只在胸带、肩颈纵向微升，滞后摆动在裙身下部
+  // （远离脸，不在发顶与脸互相剪切），底部固定。
+  // 分带按 Angela 竖图定的解剖位置；另一位角色的构图整体上下
+  // 错开时，uBandShift 把分带跟着她的下巴/衣领/胸带一起移。
+  float bv = v - uBandShift;
+  float wHead = smoothstep(0.44, 0.34, bv);
+  float wChest = band(bv, 0.46, 0.54, 0.64, 0.74);
+  float wShoulder = band(bv, 0.40, 0.46, 0.52, 0.60);
+  float wSkirt = smoothstep(0.62, 0.80, bv) * smoothstep(1.0, 0.92, bv);
+  float anchor = smoothstep(0.98, 0.88, v);
+
+  float dx = (cuv.x - 0.52) * 0.010 * wChest * uBreath
+    + uSway * 0.0018 * wHead
+    - (bv - 0.38) * 1.4 * 0.0027 * uSway * wHead
+    + uSkirt * 0.0016 * wSkirt
+    + uSkirt * 0.0005 * wChest;
+  float dy = -0.0011 * wShoulder * uBreath
+    - 0.0009 * wHead * uBreathLate
+    - 0.0004 * wChest * uBreath;
+  vec2 suv = cuv - vec2(dx, dy) * uAmp * anchor;
+
+  vec4 base = texture2D(uTexA, suv) * uWeights.x
+    + texture2D(uTexB, suv) * uWeights.y
+    + texture2D(uTexC, suv) * uWeights.z;
+  vec4 col = mix(base, texture2D(uTexTo, suv), uFade);
+
+  if (uBlink > 0.001) {
+    // 双眼各自一个羽化椭圆，只盖眼部。中心按中性帧实测：她头
+    // 微倾，右眼（观者左）虹膜中心 (0.347, 0.225)、左眼
+    // (0.539, 0.209)，眼裂中心略偏外侧，遮罩中心取两者之间，
+    // 保证内外眼角都在全强度区内、闭合时不残留眼白。羽化只在
+    // 外圈一小段；闭眼帧以中性帧为底合成、眼部校过色，遮罩
+    // 边缘与中性皮肤同色，不留色差接缝。
+    vec2 e1 = (suv - uEye1.xy) / uEye1.zw;
+    vec2 e2 = (suv - uEye2.xy) / uEye2.zw;
+    float mask = max(smoothstep(1.0, 0.72, length(e1)), smoothstep(1.0, 0.72, length(e2)));
+    vec3 closed = texture2D(uClosed, suv).rgb;
+    col.rgb = mix(col.rgb, closed, uBlink * mask);
+  }
+
+  // 图内直接输出：延展模糊的九次采样只在图外窄带算，
+  // 全屏每像素都算会拖帧率、小动作跟着一顿一顿。
+  if (dist < 0.001) {
+    gl_FragColor = vec4(col.rgb, 1.0);
+    return;
+  }
+  // 图外区域（仅顶边与左侧各一条窄带）：边缘像素向外延展渐糊，
+  // 与原图同源无痕；不做椭圆羽化（会在她周围形成光圈）。
+  float r = min(dist * 0.16, 0.09);
+  vec3 ext = texture2D(uTexTo, cuv).rgb * 4.0
+    + texture2D(uTexTo, clamp(cuv + vec2(r, 0.0), vec2(0.0), vec2(1.0))).rgb * 2.0
+    + texture2D(uTexTo, clamp(cuv - vec2(r, 0.0), vec2(0.0), vec2(1.0))).rgb * 2.0
+    + texture2D(uTexTo, clamp(cuv + vec2(0.0, r), vec2(0.0), vec2(1.0))).rgb * 2.0
+    + texture2D(uTexTo, clamp(cuv - vec2(0.0, r), vec2(0.0), vec2(1.0))).rgb * 2.0
+    + texture2D(uTexTo, clamp(cuv + vec2(r, r), vec2(0.0), vec2(1.0))).rgb
+    + texture2D(uTexTo, clamp(cuv + vec2(-r, r), vec2(0.0), vec2(1.0))).rgb
+    + texture2D(uTexTo, clamp(cuv + vec2(r, -r), vec2(0.0), vec2(1.0))).rgb
+    + texture2D(uTexTo, clamp(cuv + vec2(-r, -r), vec2(0.0), vec2(1.0))).rgb;
+  ext /= 16.0;
+  ext = mix(ext, vec3(0.72, 0.63, 0.52), smoothstep(0.04, 0.65, dist) * 0.5);
+  float inside = 1.0 - smoothstep(0.0, 0.025, dist);
+  gl_FragColor = vec4(mix(ext, col.rgb, inside), 1.0);
+}
+`;
+
+function ChatPerson({
+  chat,
+  packId,
+  emotion,
+  speaking,
+  idle,
+  expressionUrl,
+}: {
+  chat: ChatUi;
+  packId: string;
+  emotion: Emotion;
+  speaking: boolean;
+  idle: boolean;
+  expressionUrl: (e: Emotion) => string | null;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [glActive, setGlActive] = useState(false);
+  const propsRef = useRef({ emotion, speaking, idle });
+  propsRef.current = { emotion, speaking, idle };
+  const fadeRef = useRef<{
+    base: { emotion: Emotion; weight: number }[];
+    to: Emotion; start: number; dur: number;
+  }>({ base: [{ emotion, weight: 1 }], to: emotion, start: 0, dur: 1 });
+
+  useEffect(() => {
+    const prev = fadeRef.current;
+    if (prev.to === emotion) return;
+    const now = performance.now();
+    const t = Math.min(1, Math.max(0, (now - prev.start) / prev.dur));
+    const s = t * t * (3 - 2 * t);
+    const weights = new Map<Emotion, number>();
+    for (const b of prev.base) {
+      weights.set(b.emotion, (weights.get(b.emotion) ?? 0) + b.weight * (1 - s));
+    }
+    weights.set(prev.to, (weights.get(prev.to) ?? 0) + s);
+    const kept = [...weights.entries()]
+      .filter(([, w]) => w > 0.001)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3);
+    const total = kept.reduce((sum, [, w]) => sum + w, 0) || 1;
+    fadeRef.current = {
+      base: kept.map(([e, w]) => ({ emotion: e, weight: w / total })),
+      to: emotion, start: now, dur: EXPRESSION_FADE,
+    };
+  }, [emotion]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const gl = canvas.getContext("webgl", {
+      alpha: true, premultipliedAlpha: false, antialias: false,
+    });
+    if (!gl) return;
+
+    let disposed = false;
+    let raf = 0;
+    const compile = (type: number, src: string) => {
+      const sh = gl.createShader(type);
+      if (!sh) return null;
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      return gl.getShaderParameter(sh, gl.COMPILE_STATUS) ? sh : null;
+    };
+    const vs = compile(gl.VERTEX_SHADER, VERT);
+    const fs = compile(gl.FRAGMENT_SHADER, FRAG);
+    const prog = gl.createProgram();
+    if (!vs || !fs || !prog) return;
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+    gl.useProgram(prog);
+
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const aPos = gl.getAttribLocation(prog, "aPos");
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+    const uni = (name: string) => gl.getUniformLocation(prog, name);
+    const u = {
+      texA: uni("uTexA"), texB: uni("uTexB"), texC: uni("uTexC"), texTo: uni("uTexTo"),
+      closed: uni("uClosed"), rect: uni("uRect"), weights: uni("uWeights"),
+      fade: uni("uFade"), breath: uni("uBreath"), breathLate: uni("uBreathLate"),
+      sway: uni("uSway"), skirt: uni("uSkirt"), amp: uni("uAmp"), blink: uni("uBlink"),
+      eye1: uni("uEye1"), eye2: uni("uEye2"), bandShift: uni("uBandShift"),
+    };
+    // 构图锚点按角色配置（缺省 Angela 实测值）：眨眼遮罩中心贴
+    // 她的虹膜，分带跟着她的解剖位置走。
+    const framing = chat.framing;
+    const eye1 = framing?.blinkEyes?.[0] ?? [0.340, 0.225, 0.057, 0.021];
+    const eye2 = framing?.blinkEyes?.[1] ?? [0.538, 0.209, 0.063, 0.021];
+    gl.uniform4f(u.eye1, eye1[0]!, eye1[1]!, eye1[2]!, eye1[3]!);
+    gl.uniform4f(u.eye2, eye2[0]!, eye2[1]!, eye2[2]!, eye2[3]!);
+    gl.uniform1f(u.bandShift, framing?.bandShift ?? 0);
+    gl.uniform1i(u.texA, 0);
+    gl.uniform1i(u.texB, 1);
+    gl.uniform1i(u.texC, 2);
+    gl.uniform1i(u.texTo, 3);
+    gl.uniform1i(u.closed, 4);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+    const textures = new Map<string, WebGLTexture>();
+    const loadTexture = (key: string, src: string | null) => {
+      if (!src) return;
+      const img = new Image();
+      img.onload = () => {
+        if (disposed) return;
+        const tex = gl.createTexture();
+        if (!tex) return;
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        textures.set(key, tex);
+      };
+      img.src = src;
+      // 十一张竖图提前解码，逐句切表情时纹理已就绪。
+      img.decode?.().catch(() => { /* onload 兜底 */ });
+    };
+    for (const e of EMOTIONS) loadTexture(e, expressionUrl(e));
+    loadTexture("closed", packAssetUrl(packId, chat.closedEyes));
+
+    const resize = () => {
+      const parent = canvas.parentElement;
+      if (!parent) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+      const w = Math.max(1, Math.round(parent.clientWidth * dpr));
+      const h = Math.max(1, Math.round(parent.clientHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+        gl.viewport(0, 0, w, h);
+      }
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    if (canvas.parentElement) observer.observe(canvas.parentElement);
+
+    let breathPhase = Math.random() * Math.PI * 2;
+    let swayPhase = Math.random() * Math.PI * 2;
+    let period = 4.2;
+    let amp = 1;
+    let nextBlinkAt = performance.now() + 6000 + Math.random() * 4000;
+    let blinkStart = -1;
+    let doubleBlink = false;
+    let last = performance.now();
+    let active = false;
+
+    const blinkValue = (now: number): number => {
+      if (blinkStart < 0) return 0;
+      const t = now - blinkStart;
+      if (t < 0) return 0;
+      // 整次约 340ms：闭合与睁开都放缓，全闭多停一拍——240ms
+      // 的利落眨法在她脸上像闪一下，沉静些更配她的气质。
+      const CLOSE = 90, HOLD = 90, OPEN = 160;
+      if (t < CLOSE) return t / CLOSE;
+      if (t < CLOSE + HOLD) return 1;
+      if (t < CLOSE + HOLD + OPEN) return 1 - (t - CLOSE - HOLD) / OPEN;
+      blinkStart = -1;
+      if (doubleBlink) {
+        doubleBlink = false;
+        blinkStart = now + 450 + Math.random() * 150;
+      }
+      return 0;
+    };
+
+    const frame = (now: number) => {
+      raf = requestAnimationFrame(frame);
+      const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
+      last = now;
+      const { emotion: emo, speaking: spk, idle: isIdle } = propsRef.current;
+      const fade = fadeRef.current;
+      // 纹理没到齐不冻结画面：目标表情还没加载完时暂停淡化
+      // 时钟、继续画当前混合（呼吸眨眼照常），到了再从头淡，
+      // 不先冻住再跳。闭眼帧没到只是暂时不眨。
+      const texNeutral = textures.get("neutral");
+      if (!texNeutral) return;
+      const texToReal = textures.get(fade.to);
+      if (!texToReal) fade.start += dt * 1000;
+      const baseTex = [0, 1, 2].map((i) => {
+        const entry = fade.base[i];
+        return entry ? (textures.get(entry.emotion) ?? texNeutral) : texNeutral;
+      });
+      const texTo = texToReal ?? baseTex[0] ?? texNeutral;
+      const texClosed = textures.get("closed");
+      const baseWeights = [0, 1, 2].map((i) => fade.base[i]?.weight ?? 0);
+
+      const targetPeriod = emo === "sleepy" ? 5.6 : spk ? 3.4 : 4.2;
+      const targetAmp = emo === "sleepy" ? 1.35 : spk ? 1.12 : 1;
+      const ease = 1 - Math.exp(-dt * 1.6);
+      period += (targetPeriod - period) * ease;
+      amp += (targetAmp - amp) * ease;
+      breathPhase += (dt * Math.PI * 2) / period;
+      swayPhase += (dt * Math.PI * 2) / 8.4;
+
+      // 眨眼只在正常待机时做：平静表情、淡化已完成、不在逐句
+      // 播放也不在等回复。闭眼帧是按中性帧做的，叠在其它表情
+      // 或淡化途中必然不匹配。非待机期间取消进行中的眨眼，并把
+      // 下一次一直顺延——回落平静后重新计 6–10 秒再眨，不在
+      // 刚回平静的瞬间立刻眨。
+      const fadeDone = now - fade.start >= fade.dur;
+      const canBlink = isIdle && emo === "neutral" && fade.to === "neutral" && fadeDone;
+      if (!canBlink) {
+        blinkStart = -1;
+        doubleBlink = false;
+        nextBlinkAt = now + 6000 + Math.random() * 4000;
+      } else if (blinkStart < 0 && now >= nextBlinkAt) {
+        blinkStart = now;
+        doubleBlink = Math.random() < 0.06;
+        nextBlinkAt = now + 6000 + Math.random() * 4000;
+      }
+      const blink = blinkValue(now);
+
+      // 完整竖图位置：以旧方形构图为基准对齐人脸——旧图宽
+      // min(122vw, 88svh)、顶边下移 7% 视口高，头发占图宽 50.1%、
+      // 左眼（观者右）在图内 (0.571, 0.399)；竖图头发占图宽 57.4%、
+      // 左眼在 (0.537, 0.207)、高宽比 2368/1088。按头发宽度等比
+      // 缩放并让眼睛落点重合，脸的大小位置与气泡相对关系不变，
+      // 向下是真实生成的礼服，不再靠边缘延展。
+      const parent = canvas.parentElement;
+      const cw = parent?.clientWidth ?? 1;
+      const ch = parent?.clientHeight ?? 1;
+      const sqW = Math.min(cw * 1.22, ch * 0.88);
+      const framing = chat.framing;
+      const dispWpx = sqW * (framing?.widthRatio ?? (0.501 / 0.574));
+      const dispHpx = dispWpx * (2368 / 1088);
+      const eyeX = (cw - sqW) / 2 + 0.571 * sqW;
+      const eyeY = ch * 0.07 + 0.399 * sqW;
+      const dispW = dispWpx / cw;
+      const dispH = dispHpx / ch;
+      const ox = (eyeX - (framing?.eyeX ?? 0.537) * dispWpx) / cw;
+      const oy = (eyeY - (framing?.eyeY ?? 0.207) * dispHpx) / ch;
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, baseTex[0] ?? texTo);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, baseTex[1] ?? texTo);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, baseTex[2] ?? texTo);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, texTo);
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_2D, texClosed ?? texTo);
+      gl.uniform4f(u.rect, ox, oy, dispW, dispH);
+      gl.uniform3f(u.weights, baseWeights[0] ?? 1, baseWeights[1] ?? 0, baseWeights[2] ?? 0);
+      const fadeT = Math.min(1, Math.max(0, (now - fade.start) / fade.dur));
+      gl.uniform1f(u.fade, fadeT * fadeT * (3 - 2 * fadeT));
+      gl.uniform1f(u.breath, Math.sin(breathPhase));
+      gl.uniform1f(u.breathLate, Math.sin(breathPhase - 0.7));
+      gl.uniform1f(u.sway, Math.sin(swayPhase));
+      gl.uniform1f(u.skirt, Math.sin(swayPhase - 1.1));
+      gl.uniform1f(u.amp, amp);
+      const blinkClamped = texClosed ? Math.min(1, Math.max(0, blink)) : 0;
+      gl.uniform1f(u.blink, blinkClamped * blinkClamped * (3 - 2 * blinkClamped));
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+      if (!active) {
+        active = true;
+        setGlActive(true);
+      }
+    };
+    raf = requestAnimationFrame(frame);
+
+    const onLost = (e: Event) => {
+      e.preventDefault();
+      cancelAnimationFrame(raf);
+      setGlActive(false);
+    };
+    canvas.addEventListener("webglcontextlost", onLost);
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+      canvas.removeEventListener("webglcontextlost", onLost);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const staticUrl = expressionUrl(emotion);
+  const neutralUrl = expressionUrl("neutral") ?? staticUrl;
+  const framing = chat.framing;
+  const widthRatio = framing?.widthRatio ?? (0.501 / 0.574);
+  const staticStyle = {
+    width: `calc(min(122vw, 88svh) * ${widthRatio})`,
+    left: `calc(50% - min(122vw, 88svh) / 2 + min(122vw, 88svh) * 0.571 - min(122vw, 88svh) * ${widthRatio} * ${framing?.eyeX ?? 0.537})`,
+    top: `calc(7svh + min(122vw, 88svh) * 0.399 - min(122vw, 88svh) * ${widthRatio} * 2368 / 1088 * ${framing?.eyeY ?? 0.207})`,
+  };
+  return (
+    <div className="absolute inset-0" aria-hidden="true">
+      {/* 静态回退（无 WebGL / 减少动效 / 纹理加载中）：同一张竖图
+          按与 shader 相同的人脸锚点公式定位，虚化放大层填顶边窄带。 */}
+      {neutralUrl && !glActive && (
+        <img
+          src={neutralUrl}
+          alt=""
+          className="absolute inset-0 h-full w-full scale-110 object-cover"
+          style={{ filter: "blur(34px) brightness(0.97) saturate(1.02)" }}
+        />
+      )}
+      {staticUrl && !glActive && (
+        <>
+          {/* 平静帧垫底，当前表情叠上交叉淡化（逐句与回落统一
+              800ms，与 shader 里同一节奏），不硬切。 */}
+          {neutralUrl && emotion !== "neutral" && (
+            <img
+              src={neutralUrl}
+              alt=""
+              className="absolute object-cover"
+              style={staticStyle}
+            />
+          )}
+          <img
+            key={emotion}
+            src={staticUrl}
+            alt=""
+            className="expr-fade absolute object-cover"
+            style={{
+              ...staticStyle,
+              animationDuration: `${EXPRESSION_FADE}ms`,
+            }}
+          />
+        </>
+      )}
+      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
+      <span className="sr-only" role="img" aria-label={chat.alt} />
+    </div>
+  );
+}

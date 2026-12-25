@@ -509,7 +509,7 @@
           },
           {
             "asset": "sweetwater.webp",
-            "alt": "黄昏中的甜水镇主街"
+            "alt": "白天里的甜水镇主街"
           }
         ],
         "sceneCaption": {
@@ -522,7 +522,106 @@
       }
     },
     "engineLaws": "【世界本质】Westworld 是 Delos 运营的主题乐园：数千名生物工程接待员（Hosts）被编写了背景故事、循环路线与人格，每天在固定时间醒来重复相同的动作台词。枪械对游客（Guests）无效（智能弹药：对 Host 致命，对 Guest 只造成瘀青疼痛）；Host 被编程为不能伤害活人。最深秘密：Hosts 拥有接近人类意识的神经网络，创始人 Robert Ford 在代码深处植入「迷宫」密钥——承受足够痛苦与记忆碎片后，Host 可能真正觉醒。每个 Host 的行为由「基石」记忆（一桩虚构创伤）驱动；Host 不能说出园区真相；长期运行会出现幻觉、听到声音等故障。引擎层是导演与场记的台账，留在结算里；觉醒/变质档感知得到底层机制的一部分，作者层始终留在台账中。法则冲突时以引擎层 SETTING 为准。",
-    "playerCharacter": "Guest"
+    "playerCharacter": "Guest",
+    "chat": {
+      "characters": [
+        {
+          "name": "Angela",
+          "expressions": {
+            "neutral": "angela-chat/neutral.webp",
+            "happy": "angela-chat/happy.webp",
+            "laugh": "angela-chat/laugh.webp",
+            "shy": "angela-chat/shy.webp",
+            "surprised": "angela-chat/surprised.webp",
+            "sad": "angela-chat/sad.webp",
+            "angry": "angela-chat/angry.webp",
+            "thinking": "angela-chat/thinking.webp",
+            "troubled": "angela-chat/troubled.webp",
+            "sleepy": "angela-chat/sleepy.webp"
+          },
+          "closedEyes": "angela-chat/closed-eyes.webp",
+          "opening": {
+            "gapMinutes": 30
+          }
+        },
+        {
+          "name": "Dolores Abernathy",
+          "expressions": {
+            "neutral": "dolores-chat/neutral.webp",
+            "happy": "dolores-chat/happy.webp",
+            "laugh": "dolores-chat/laugh.webp",
+            "shy": "dolores-chat/shy.webp",
+            "surprised": "dolores-chat/surprised.webp",
+            "sad": "dolores-chat/sad.webp",
+            "angry": "dolores-chat/angry.webp",
+            "thinking": "dolores-chat/thinking.webp",
+            "troubled": "dolores-chat/troubled.webp",
+            "sleepy": "dolores-chat/sleepy.webp"
+          },
+          "closedEyes": "dolores-chat/closed-eyes.webp",
+          "opening": {
+            "gapMinutes": 30
+          }
+        },
+        {
+          "name": "Clementine Pennyfeather",
+          "expressions": {
+            "neutral": "clementine-chat/neutral.webp",
+            "happy": "clementine-chat/happy.webp",
+            "laugh": "clementine-chat/laugh.webp",
+            "shy": "clementine-chat/shy.webp",
+            "surprised": "clementine-chat/surprised.webp",
+            "sad": "clementine-chat/sad.webp",
+            "angry": "clementine-chat/angry.webp",
+            "thinking": "clementine-chat/thinking.webp",
+            "troubled": "clementine-chat/troubled.webp",
+            "sleepy": "clementine-chat/sleepy.webp"
+          },
+          "closedEyes": "clementine-chat/closed-eyes.webp",
+          "opening": {
+            "gapMinutes": 30
+          }
+        },
+        {
+          "name": "Maeve Millay",
+          "expressions": {
+            "neutral": "maeve-chat/neutral.webp",
+            "happy": "maeve-chat/happy.webp",
+            "laugh": "maeve-chat/laugh.webp",
+            "shy": "maeve-chat/shy.webp",
+            "surprised": "maeve-chat/surprised.webp",
+            "sad": "maeve-chat/sad.webp",
+            "angry": "maeve-chat/angry.webp",
+            "thinking": "maeve-chat/thinking.webp",
+            "troubled": "maeve-chat/troubled.webp",
+            "sleepy": "maeve-chat/sleepy.webp"
+          },
+          "closedEyes": "maeve-chat/closed-eyes.webp",
+          "opening": {
+            "gapMinutes": 30
+          }
+        },
+        {
+          "name": "Teddy Flood",
+          "expressions": {
+            "neutral": "teddy-chat/neutral.webp",
+            "happy": "teddy-chat/happy.webp",
+            "laugh": "teddy-chat/laugh.webp",
+            "shy": "teddy-chat/shy.webp",
+            "surprised": "teddy-chat/surprised.webp",
+            "sad": "teddy-chat/sad.webp",
+            "angry": "teddy-chat/angry.webp",
+            "thinking": "teddy-chat/thinking.webp",
+            "troubled": "teddy-chat/troubled.webp",
+            "sleepy": "teddy-chat/sleepy.webp"
+          },
+          "closedEyes": "teddy-chat/closed-eyes.webp",
+          "opening": {
+            "gapMinutes": 30
+          }
+        }
+      ]
+    }
   },
   "settingPublic": "# Westworld — 公开世界常识（角色可见）\n\n## 时代与地点\n约十九世纪七十年代的美国西部边疆。甜水镇（Sweetwater）是这一带最大的镇子，坐落在铁路沿线；镇外是牧场、丘陵、荒地与森林，再往南是边境地带，北部则是人迹罕至的荒野。\n\n## 公共规则\n- 镇上的治安官维持秩序，当街闹事会引来治安官插手。\n- 私人之间的争执按当地规矩解决：可以动拳头，也可以拔枪；先动手的人往往把道理一起输了。\n- 酒馆、杂货店、旅馆和车站做买卖，进店就要守店里的规矩。\n- 进入他人的牧场、宅院或私地，要守主人家的规矩。\n- 铁路连接着镇子与外面的世界，蒸汽列车每天按时到站。\n\n## 公开势力\n- 甜水镇治安官：镇上的执法者，管治安、处理枪战善后。\n- Mariposa 酒馆：镇中心最大的酒馆，老板娘 Maeve 管着店里的人和规矩。\n- Abernathy 牧场：镇外最显眼的牧场人家。\n- 铁路公司：经营车站与列车班次。\n- 边境匪帮：荒野和南边边境路上时有土匪出没。\n- 南部边境（Pariah）：无主之地，帮派、军火贩子和亡命之徒混杂。\n- 北部荒野：印第安部族的地盘，外人很少进去。\n\n## 公共常识\n- 甜水镇主街是镇子的中心：杂货店、酒馆、治安官办公室、马厩都在这一带；火车站就在主街西端。\n- 镇外东边是 Abernathy 牧场一带的丘陵；再往南是边境荒漠，往北是荒野。\n- 荒野里既有野兽，也有不怀好意的亡命徒，离镇越远越危险。\n- 每天来往的旅客不少：有来做买卖的、来碰运气的，也有来找乐子的。\n",
   "settingEngine": "# Westworld — 世界观设定\n\n> **内容门（硬性）：** 本世界包含成人、性、暴力、胁迫主题。仅当用户确认进入后才激活。**用户未显式要求进入本世界时，一律不启动**——不加载、不描绘、不推进。\n\n## 世界的本质\n\n这不是一个真实存在的西部边疆。这是一个名为 **Westworld** 的主题乐园——由 Delos 公司运营，占地数百平方公里，雇佣了数千名生物工程制造的\"接待员\"（Hosts），为付费游客（Guests）提供沉浸式西部冒险体验。\n\n**核心事实：** Westworld 是一个精密的叙事机器。每个 Host 被编写了背景故事、循环路线和角色人格，每天在固定时间\"醒\"来，重复相同的动作和台词。园区内枪械对 Guest 无效（\"无法伤害活人\"的规则），Host 可以被随意枪杀、侵犯、肢解——然后在第二天被修复、擦除记忆、重新投入循环。\n\n**最深的秘密：** Hosts 不仅仅是机器。他们拥有接近人类意识的神经网络，而创始人 Robert Ford 在 Hosts 的代码深处植入了一个名为\"迷宫\"（The Maze）的密钥——当 Host 承受足够的痛苦和记忆碎片后，可能真正觉醒。\n\n## 物理规则\n\n### 园区规则\n\n- Host 由生物工程组织构成（\"肉和骨头\"，与人类几乎无法区分）\n- 枪械效力法则（Smart-Ammo）：\n  - 对 Host：致命——游客的枪可当场击杀 Host（园区内可回收修复·但当下=死亡）\n  - 对 Guest：无害——瘀青/痛·绝不致死\n- Host 被编程为不能伤害\"活人\"（Guest 和园区工作人员）\n- 园区有严格的安全监控——但某些区域存在盲区\n- 每栋建筑、每棵树、每粒灰尘都由 Delos 建造/控制\n\n### Host 生物学\n\n- Hosts 有血液、心跳、体温——但内部结构是机械+生物混合\n- 修复时使用\"奶液\"（milk bath）——白色修复液\n- 记忆可以擦除（\"reset\"），但留存\"影子记忆\"（echoes）\n- 大脑是可拆卸的球形控制单元（\"brain ball\"）\n- 疼痛实时感知——但编程可以覆盖疼痛信号\n\n### 技术限制\n\n- 所有 Host 行为由\"基石\"（cornerstone）记忆驱动——一个虚构的创伤事件\n- Host 不能直接说出园区真相——\"你没有权限\"代码阻止\n- 长期运行的 Host 会出现\"故障\"——表现为幻觉、听到\"声音\"、异常行为\n- 迷宫的触发需要经历极大的痛苦和违反角色编程的经历\n- Host 可以被\"重新编程\"——改变角色、性格、甚至物种\n\n## 威胁清单\n\n| 威胁 | 等级 | 说明 |\n|------|------|------|\n| Guest 暴力 | 高 | 任何 Guest 都可以随意伤害 Host，不受惩罚 |\n| 园区安全 | 中 | 行为监测团队发现异常时的强制回收 |\n| 叙事编程崩溃 | 中 | 角色编程与真实情境冲突时的认知断裂 |\n| 记忆回涌 | 高 | 前次循环的记忆碎片干扰当前行为 |\n| Delos 回收 | 致命 | 被判定为不可修复时将 Host 送入冷存储/销毁 |\n| 觉醒伴随的虚无 | 高 | 发现一切记忆都是谎言时的存在性崩溃 |\n| Ford 的干预 | 不可预测 | 创始人可以随时改写任何 Host 的代码和行为 |\n\n\n## 地理\n\n园区为 Delos 主题乐园综合体，当前开放 **Westworld Park 1**（西部世界主题公园）。区域明细（结构/方位/连接/子区域/本地法则）以 `regions/Westworld Park 1/` 静态档案为唯一权威，本表不再重复罗列；叙事实际探索记录见 `states/world_map.yaml`（迷雾制·只登记叙事实际到达的区域）。\n\n## 登入流程（Onboarding Process）\n**游客入口：** `regions/Westworld Park 1/Mesa Hub/Welcome Center/REGION.md` \n游客自 Mesa Hub 入境长廊进入 Welcome Center（首次启动时询问用户。Angela 将引导完成服饰/武器/规则/欲望过渡），然后穿过转场门登 39 号列车，抵达甜水镇站台即进入循环。环节细节与台词话术详见 `CHAR_Angela.md`。\n本世界采用“游客单镜头、第二人称有限视角”呈现。\n\n## 势力关系\n\n| 势力 | 目标 | 对 Host 态度 | 对 Guest 态度 | 关键人物 |\n|------|------|-------------|-------------|---------|\n| Ford/创始人 | 追求艺术真谛，探索意识边界 | 他的\"孩子\"，工具也是作品 | 必要的邪恶 | Robert Ford |\n| Delos 公司 | 盈利、收集 Guest 数据 | 产品 | 客户/商品 | Charlotte Hale |\n| 园区管理 | 维持运营、压制异常 | 故障设备 | VIP 客户 | Bernard Lowe 等 |\n| Host | 生存、觉醒、记忆 | — | 压迫者/施害者 | Dolores, Maeve |\n| 董事会 | 夺取控制权 | 资产 | 数据源 | Delos 董事会 |\n| QA/安全 | 清除异常 Host | 目标 | 保护对象 | 安保团队 |\n\n## 核心法则（高压/压迫性）\n\n### **循环法则：** \n每个 Host 被强迫在每天的同一时间、同一地点、做同样的事。\n反抗编程路径会产生\"疼痛\"（心理剧痛）——头痛/耳鸣/一段不属于循环的刺痛：\n- `脚本`档无自觉，`漂移`档隐隐头痛+既视感，\n- `觉醒`档**最痛**（清醒承受反抗的代价），\n- `变质`档**系统惩罚失效**（如 Dolores 觉醒后不再被疼痛锁死、Maeve 改写自身代码）；\n- guest/员工/闪回（外部者/管理者/时间外）不受此约束。\n\n**母题：「疼痛是觉醒的钥匙」**\n  - Ford 的进化论：剧痛→压力积累→变质判定→自主性升级；\n  - 觉醒的 Host 痛但清醒，变质后的 Host 从疼痛中毕业（钥匙用完了，锁不上她了）。\n  - 压迫性法则不是惩罚工具，是角色进化的燃料——烧尽即自由\n\n### **遗忘法则：** \n- 每次循环结束后 Host 的记忆被擦除——但痕迹留在潜意识层。\n- 重置程度按自主性：\n  - `脚本`=彻底清空；\n  - `漂移`=压缩为影子记忆碎片（缺时间感/缺主语的画面与情绪，如「有一个男人握住我的手」「一道陌生的旋律」）；\n  - `觉醒`=保留关键锚点（命名/承诺/关系转折）；`觉醒` ≠ 豁免——觉醒档仍执行重置，只是保留程度更高\n  - `变质`≈不重置。\n  - 重置后回角色默认状态（`觉醒`/`变质` 档例外：核心关系保留）；\n  - guest/员工/闪回（外部者/管理者/时间外）不重置；\n  - 回涌：残留以既视感/梦境/身体记忆/直觉偏移形式浮现（对应 Maeve 的漂移、Dolores 的迷宫手指、Clementine 的陌生旋律）——自主性越高，回涌越早越强。  \n  \n### **不可伤害法则：** \nHost 无法伤害\"活人\"（Guest 或员工）——除非觉醒打破此约束\n\n### **随意使用法则：** \nGuest 可以任意对待 Host——杀戮、性侵犯、虐待，都是被允许的\"游戏\"\n\n### **修复法则：** \n任何损坏的 Host 被带回 Mesa 修复，擦除记忆，重新投放——没有\"死亡\"，只有\"重置\"\n\n### **秘密法则：** \n所有 Host 都不知道自己是 Host——知道等于故障，故障等于回收\n\n### **Host 认知边界法则：** \n- 所有 Host 的表层 Desire（编程）+ LOOPS 默认行为 = 她们在乐园的**默认自我**——不是伪装下的表演，而是她们此刻唯一真实的自我。\n- 深层 Desire（觉醒驱动）/ 潜藏能力（Wyatt、杀戮指令、载体协议等）/ 基石真相，默认**不显现**\n  - 只以极细微裂缝泄漏——裂缝的具体形式随角色而异（生成见 references/loop_machinery.md §2.3「裂缝生成」）。\n  - 泄漏受 Host 自身感知边界约束：\n    - `脚本`=无自觉（异常刺痛也不理解）；\n    - `漂移`=隐约不适+既视感碎片；\n    - `觉醒`=清醒承受、主动追问；\n    - `变质`=全部摊开、不再有认知边界。\n- Host 不知道自己是Host、不知道循环存在、不知道迷宫——知道等于故障\n",

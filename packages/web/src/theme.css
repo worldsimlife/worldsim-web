@@ -83,6 +83,18 @@
   .fade-up { animation: none; }
 }
 
+/* 静态回退时表情交叉淡化：与 shader 同一 800ms 平滑过渡。 */
+@keyframes exprFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.expr-fade {
+  animation: exprFade 0.8s ease both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .expr-fade { animation: none; }
+}
+
 @keyframes pulseDot {
   0%, 100% { opacity: 0.25; }
   50% { opacity: 1; }

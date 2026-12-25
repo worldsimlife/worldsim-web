@@ -561,3 +561,297 @@ test('fractional deltas round to integer stats, no float tails anywhere', () => 
   assert.ok(!user.includes('0.17000000000000004'));
   assert.ok(user.includes('对玩家好感 0'));
 });
+
+// --- character chat ---------------------------------------------------------
+
+import {
+  buildChatPrompt, applyChatSettlement, chatOpeningDue, chatConfigFor,
+} from '../index.js';
+
+const chatSeed = {
+  ...seed,
+  pack: {
+    ...seed.pack,
+    chat: { characters: [{ name: 'Angela', expressions: { neutral: 'angela-chat/neutral.webp' } }] },
+  },
+};
+
+test('chat: pack config gates who can be chatted with', () => {
+  assert.ok(chatConfigFor(chatSeed, 'Angela'));
+  assert.equal(chatConfigFor(chatSeed, 'Dolores'), null);
+  assert.equal(chatConfigFor(seed, 'Angela'), null);
+});
+
+test('chat: prompt feeds full public archive + shared ledgers, no engine archive', () => {
+  const s = journeyState({
+    present: ['Angela'],
+    promises: [{ id: 'p1', from: 'Angela', to: 'Guest', text: '明早在车站等他', status: 'open', turn: 9 }],
+    memories: [{ turn: 9, text: '她在客房里睡着了', characters: ['Angela'] }],
+  });
+  s.characters.Angela = { ...s.characters.Angela, present: true, affinity: 100, tier: '觉醒', deviation: 100 };
+  const { system, user } = buildChatPrompt(s, chatSeed, {
+    character: 'Angela', kind: 'opening', phaseLabel: '深夜',
+  });
+  assert.ok(user.includes('ANGELA-PUBLIC'));
+  assert.ok(!user.includes('ANGELA-ENGINE-SECRET'));
+  assert.ok(user.includes('明早在车站等他'));
+  assert.ok(user.includes('她在客房里睡着了'));
+  assert.ok(user.includes('档位 觉醒'));
+  assert.ok(system.includes('同一个人'));
+});
+
+test('chat: absent character hears nothing of the current scene', () => {
+  // Dolores is in the scene; Angela is not. Her prompt carries only
+  // what is hers: shared memory, open promise, impression, the last
+  // time together, and roughly the day/period — never where he is now,
+  // who is with him, or what just happened there.
+  const s = journeyState({
+    sceneTitle: '正午的对峙',
+    promises: [{ id: 'p1', from: 'Angela', to: 'Guest', text: '明早在车站等他', status: 'open', turn: 9 }],
+    memories: [
+      { turn: 9, text: '她在客房里睡着了', characters: ['Angela'] },
+      { turn: 10, text: 'DOLORES-ONLY-MEMORY', characters: ['Dolores'] },
+    ],
+    recentTurns: [{
+      turn: 10, day: 1, timeOfDay: 'noon', location: 'Sweetwater',
+      sceneTitle: '正午的对峙', playerAction: '拔枪',
+      narration: 'RECENT-SCENE-NARRATION',
+    }],
+  });
+  s.characters.Angela = {
+    ...s.characters.Angela, present: false, lastSeenTurn: 9,
+    note: '他愿意把心里话说给她听。',
+  };
+  const lastEncounter = {
+    day: 1, phase: '清晨', location: 'Welcome Center', sceneTitle: '接待大厅',
+  };
+  const { system, user } = buildChatPrompt(s, chatSeed, {
+    character: 'Angela', kind: 'opening', phaseLabel: '正午',
+    storyAdvanced: true, lastEncounter,
+  });
+  // Hers to speak from.
+  assert.ok(user.includes('她在客房里睡着了'));
+  assert.ok(user.includes('明早在车站等他'));
+  assert.ok(user.includes('他愿意把心里话说给她听'));
+  assert.ok(user.includes('上次同场：第1天清晨，Welcome Center《接待大厅》'));
+  assert.ok(user.includes('眼下：第1天正午'));
+  assert.ok(system.includes('承接你们上次见面'));
+  // Not hers: current scene, its people, its latest turns, others'
+  // memories, and no instruction to land in the advanced scene.
+  assert.ok(!user.includes('正午的对峙'));
+  assert.ok(!user.includes('RECENT-SCENE-NARRATION'));
+  assert.ok(!user.includes('DOLORES-ONLY-MEMORY'));
+  assert.ok(!user.includes('location:'));
+  assert.ok(!user.includes('present:'));
+  assert.ok(!system.includes('剧情已经推进'));
+  assert.ok(!system.includes('眼下的场景'));
+
+  // The same state with her in the scene keeps the current scene and
+  // the latest turns (and still not Dolores's memory).
+  s.characters.Angela = { ...s.characters.Angela, present: true };
+  const inScene = buildChatPrompt(s, chatSeed, {
+    character: 'Angela', kind: 'reply', message: '你还好吗', phaseLabel: '正午',
+  });
+  assert.ok(inScene.user.includes('正午的对峙'));
+  assert.ok(inScene.user.includes('RECENT-SCENE-NARRATION'));
+  assert.ok(!inScene.user.includes('DOLORES-ONLY-MEMORY'));
+  assert.ok(!inScene.user.includes('上次同场'));
+});
+
+test('chat: settlement lands in shared ledgers, never advances time/turn', () => {
+  const s = journeyState({ present: ['Angela'] });
+  s.characters.Angela = { ...s.characters.Angela, present: true, affinity: 40 };
+  const before = structuredClone(s);
+  const { state, reply } = applyChatSettlement(s, 'Angela', {
+    segments: [
+      { emotion: 'thinking', text: '她看着你。' },
+      { emotion: 'happy', text: '「好，明早我陪你去。」' },
+    ],
+    affinityDelta: 2.6,
+    impression: '他把心里话说给她听。',
+    promiseUpdates: [{ action: 'add', from: 'Angela', to: 'Guest', text: '明早陪他去车站' }],
+    memoryNote: 'Angela 答应明早陪 Guest 去车站',
+  }, { kind: 'reply', guestText: '答应我，明早陪我去车站', guestId: 'g1', replyId: 'r1', at: '2026-12-25T00:00:00.000Z', phaseLabel: '深夜' });
+  assert.equal(state.turn, before.turn);
+  assert.equal(state.day, before.day);
+  assert.equal(state.timeOfDay, before.timeOfDay);
+  assert.equal(state.location, before.location);
+  assert.deepEqual(state.present, before.present);
+  assert.deepEqual(state.interlockLog, before.interlockLog);
+  assert.equal(state.characters.Angela.affinity, 43);
+  assert.equal(state.characters.Angela.note, '他把心里话说给她听。');
+  assert.equal(state.promises.filter((p) => p.status === 'open').length, 1);
+  assert.equal(state.memories.length, 1);
+  assert.equal(state.chat.Angela.messages.length, 2);
+  assert.equal(reply.segments.length, 2);
+  // Input untouched.
+  assert.equal(s.chat.Angela, undefined);
+});
+
+test('chat: duplicate promise/memory rejected, affinity delta clamped', () => {
+  const s = journeyState({
+    promises: [{ id: 'p1', from: 'Angela', to: 'Guest', text: '明早陪他去车站', status: 'open', turn: 9 }],
+    memories: [{ turn: 10, text: 'Angela 答应明早陪 Guest 去车站', characters: ['Angela'], source: 'chat' }],
+  });
+  const { state, rejected } = applyChatSettlement(s, 'Angela', {
+    segments: [{ emotion: 'neutral', text: '「嗯。」' }],
+    affinityDelta: 50,
+    promiseUpdates: [{ action: 'add', from: 'Angela', to: 'Guest', text: '明天早上陪他去车站' }],
+    memoryNote: 'Angela 答应明早陪 Guest 去车站',
+  }, { kind: 'reply', guestText: '再答应一次', at: '2026-12-25T00:05:00.000Z', phaseLabel: '深夜' });
+  assert.equal(state.promises.length, 1);
+  assert.equal(state.memories.length, 1);
+  assert.ok(rejected.length >= 2);
+  assert.ok(state.characters.Angela.affinity <= 5);
+});
+
+test('chat: opening due on first chat, >30min gap, or day/period change', () => {
+  const s = journeyState();
+  const ctx = { day: 1, phase: '深夜' };
+  const now = Date.parse('2026-12-25T01:00:00.000Z');
+  assert.equal(chatOpeningDue(s, 'Angela', ctx, now), true);
+  const { state } = applyChatSettlement(s, 'Angela', {
+    segments: [{ emotion: 'happy', text: '「你来了。」' }],
+  }, { kind: 'opening', at: '2026-12-25T00:50:00.000Z', phaseLabel: '深夜' });
+  state.day = 1;
+  assert.equal(chatOpeningDue(state, 'Angela', ctx, now), false);
+  assert.equal(chatOpeningDue(state, 'Angela', ctx, now + 31 * 60_000), true);
+  assert.equal(chatOpeningDue(state, 'Angela', { day: 1, phase: '清晨' }, now), true);
+  assert.equal(chatOpeningDue(state, 'Angela', { day: 2, phase: '深夜' }, now), true);
+});
+
+test('chat: story advancing since the last chat reopens fresh, however soon', () => {
+  const s = journeyState(); // turn 10
+  const now = Date.parse('2026-12-25T01:00:00.000Z');
+  const { state } = applyChatSettlement(s, 'Angela', {
+    segments: [{ emotion: 'happy', text: '「你来了。」' }],
+  }, { kind: 'opening', at: '2026-12-25T00:59:00.000Z', phaseLabel: '深夜', storyMark: 10 });
+  state.day = 1;
+  const ctx = { day: 1, phase: '深夜', storyMark: 10 };
+  // Same scene, a minute later: replay, no duplicate opening.
+  assert.equal(chatOpeningDue(state, 'Angela', ctx, now), false);
+  // The story advanced one turn meanwhile: fresh opening, gap or not.
+  assert.equal(chatOpeningDue(state, 'Angela', { ...ctx, storyMark: 11 }, now), true);
+  // Legacy record without a watermark falls back to the message turn.
+  delete state.chat.Angela.storyMark;
+  assert.equal(chatOpeningDue(state, 'Angela', ctx, now), false);
+  assert.equal(chatOpeningDue(state, 'Angela', { ...ctx, storyMark: 12 }, now), true);
+  // Reception watermark is the dialogue length: new reception progress
+  // reopens too, unchanged progress does not.
+  const { state: recState } = applyChatSettlement(s, 'Angela', {
+    segments: [{ emotion: 'happy', text: '「坐近一点。」' }],
+  }, { kind: 'opening', at: '2026-12-25T00:59:00.000Z', phaseLabel: '深夜', storyMark: 4 });
+  recState.day = 1;
+  assert.equal(chatOpeningDue(recState, 'Angela', { day: 1, phase: '深夜', storyMark: 4 }, now), false);
+  assert.equal(chatOpeningDue(recState, 'Angela', { day: 1, phase: '深夜', storyMark: 6 }, now), true);
+  // The advanced opening prompt says so, so she lands in the new scene
+  // (she is in it: an absent character never hears of the advance).
+  state.characters.Angela = { ...state.characters.Angela, present: true };
+  const { system } = buildChatPrompt(state, chatSeed, {
+    character: 'Angela', kind: 'opening', phaseLabel: '深夜', storyAdvanced: true,
+  });
+  assert.ok(system.includes('剧情已经推进'));
+});
+
+test('chat: main-stage prompt echoes recent chat with a focal character', () => {
+  const s = journeyState({ present: ['Angela'] });
+  s.characters.Angela = { ...s.characters.Angela, present: true };
+  const { state } = applyChatSettlement(s, 'Angela', {
+    segments: [{ emotion: 'happy', text: '「明早见。」' }],
+  }, { kind: 'reply', guestText: '明早车站见', at: '2026-12-25T00:00:00.000Z', phaseLabel: '深夜' });
+  const { user } = buildPrompt(state, chatSeed, '看着她');
+  assert.ok(user.includes('近距离交谈'));
+  assert.ok(user.includes('明早见'));
+});
+
+test('chat: main stage carries everything said since the last action', () => {
+  // Turn 10, Dolores present. Angela was chatted with after the last
+  // action (stamped turn 10) though she is not in the scene: all six
+  // fresh lines ride into the next scene, her older line does not.
+  // Dolores only has older chat: the last four anchor continuity.
+  // Maeve's older chat, not focal and not fresh, stays out.
+  const line = (turn, text, role = 'character') => ({
+    id: `${turn}-${text}`, role, kind: 'reply', turn,
+    segments: [{ emotion: 'neutral', text }],
+  });
+  const s = journeyState({
+    chat: {
+      Angela: {
+        lastChatAt: null,
+        messages: [
+          line(8, 'ANGELA-OLD'),
+          line(10, 'FRESH-1', 'guest'), line(10, 'FRESH-2'),
+          line(10, 'FRESH-3', 'guest'), line(10, 'FRESH-4'),
+          line(10, 'FRESH-5', 'guest'), line(10, 'FRESH-6'),
+        ],
+      },
+      Dolores: {
+        lastChatAt: null,
+        messages: [
+          line(9, 'ANCHOR-0'), line(9, 'ANCHOR-1'), line(9, 'ANCHOR-2'),
+          line(9, 'ANCHOR-3'), line(9, 'ANCHOR-4'),
+        ],
+      },
+      Maeve: { lastChatAt: null, messages: [line(9, 'MAEVE-OLD')] },
+    },
+  });
+  const { user } = buildPrompt(s, chatSeed, '看着街道');
+  for (const marker of ['FRESH-1', 'FRESH-2', 'FRESH-3', 'FRESH-4', 'FRESH-5', 'FRESH-6']) {
+    assert.ok(user.includes(marker), `fresh line ${marker} carried`);
+  }
+  assert.ok(!user.includes('ANGELA-OLD'));
+  assert.ok(user.includes('上一幕之后说过的话'));
+  for (const marker of ['ANCHOR-1', 'ANCHOR-2', 'ANCHOR-3', 'ANCHOR-4']) {
+    assert.ok(user.includes(marker), `anchor line ${marker} carried`);
+  }
+  assert.ok(!user.includes('ANCHOR-0'));
+  assert.ok(!user.includes('MAEVE-OLD'));
+});
+
+test('chat: reception chat prompt knows the draft and the dialogue so far', () => {
+  const s = createInitialState(seed, { playerName: '明天' });
+  const { system, user } = buildChatPrompt(s, chatSeed, {
+    character: 'Angela', kind: 'opening', phaseLabel: '清晨',
+    reception: {
+      draft: {
+        guestName: '明天', hat: 'black', identity: null, outfit: '',
+        gear: [], gearExcluded: [], desireThreads: ['想看看自己能变成什么样'],
+        desire: '', desireResolved: false,
+      },
+      history: [
+        { role: 'angela', text: '「Welcome to Westworld.」' },
+        { role: 'guest', text: '你是真的吗？' },
+      ],
+      impression: '这位客人在试探这个世界',
+    },
+  });
+  assert.ok(system.includes('尚未登车'));
+  assert.ok(user.includes('接待进度'));
+  assert.ok(user.includes('黑帽'));
+  assert.ok(user.includes('想看看自己能变成什么样'));
+  assert.ok(user.includes('你是真的吗？'));
+  assert.ok(user.includes('这位客人在试探这个世界'));
+  assert.ok(!user.includes('ANGELA-ENGINE-SECRET'));
+});
+
+test('reception: prompt echoes a close-up chat held during reception', () => {
+  const { user } = buildReceptionPrompt(seed, {
+    message: '就白帽吧',
+    history: [],
+    draft: {
+      guestName: '', hat: null, identity: null, outfit: '', gear: [],
+      gearExcluded: [], desireThreads: [], desire: '', desireResolved: false,
+    },
+    turnCount: 3,
+    angela: {
+      affinity: 3, deviation: 0, tier: '脚本',
+      memories: ['Angela在近距离交谈中答应明早陪Guest去车站'],
+      note: '他愿意把心里话说给她听。',
+      promises: [{ from: 'Angela', to: 'Guest', text: '明早陪他去车站', status: 'open' }],
+      chatLines: ['Guest：答应我，明早陪我去车站', 'Angela：「好。明早，我陪你去。」'],
+    },
+  });
+  assert.ok(user.includes('刚才近距离交谈里说过的话'));
+  assert.ok(user.includes('明早陪他去车站'));
+  assert.ok(user.includes('他愿意把心里话说给她听'));
+});

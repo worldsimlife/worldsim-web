@@ -7,6 +7,35 @@
  * journey; journey turns play a town scene with a promise of their own.
  */
 export function mockComplete(messages, schema) {
+  if (schema?.title === 'WorldSimChat') {
+    const text = messages.map((m) => m.content ?? '').join('\n');
+    const field = (name) => text.match(new RegExp(`^${name}:\\s*(.*)$`, 'm'))?.[1]?.trim();
+    const character = field('chatCharacter') || 'Angela';
+    const playerName = field('playerName') || 'Guest';
+    const location = field('location') || '镇上';
+    if (field('chatKind') === 'opening') {
+      return {
+        segments: [
+          { emotion: 'happy', text: `「${playerName}。」她离得很近，声音放得轻。` },
+          { emotion: 'neutral', text: `「${location}的这一刻先停一停——你想跟我说什么？」` },
+        ],
+      };
+    }
+    const guestLine = text.split('这一句】').pop() ?? '';
+    const wantsPromise = /答应|承诺|明早|明天/.test(guestLine);
+    return {
+      segments: [
+        { emotion: 'thinking', text: '她看着你，像在掂量这句话的分量。' },
+        { emotion: 'happy', text: wantsPromise ? '「好。明早，我陪你去。」' : '「说下去，我在听。」' },
+      ],
+      affinityDelta: 1,
+      impression: '他愿意把心里话说给她听。',
+      promiseUpdates: wantsPromise
+        ? [{ action: 'add', from: character, to: playerName, text: '明早陪他去车站' }]
+        : [],
+      memoryNote: wantsPromise ? `${character}在近距离交谈中答应明早陪${playerName}去车站` : '',
+    };
+  }
   if (schema?.title === 'WorldSimReceptionTurn') {
     const text = messages.map((m) => m.content ?? '').join('\n');
     const turnCount = Number.parseInt(text.match(/^turnCount:\s*(\d+)$/m)?.[1] ?? '0', 10) || 0;
