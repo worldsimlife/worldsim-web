@@ -704,10 +704,11 @@ export function ChatView({
    WebGL 位移场局部形变：呼吸时肩颈微升、头带延迟轻晃、裙身滞后，
    位移 1-2px 量级，相位连续无循环接缝；眨眼用闭眼帧的眼部区域
    羽化叠加；表情切换在 shader 里交叉淡化（逐句与回落平静统一
-   约 800ms 平滑过渡）；完整竖图（1088×2368）按人脸锚点对齐旧方形
-   构图——头发宽度、眼睛落点与之前一致，气泡相对位置不变，
-   礼服自然向下续到气泡与输入框之后；图外仅剩顶边一条窄带，
-   由原图边缘像素延展渐糊。测试期十个表情暂共用这一张。
+   约 800ms 平滑过渡）；近景图按人脸锚点对齐旧方形构图——
+   眼睛落点与气泡相对位置不变，衣裙自然向下续到气泡与输入框
+   之后；素材比例走 framing.aspect（Angela 竖图 1088×2368、
+   玛莲娜半身图 1010×1177 都按真实比例，绝不拉伸），图外区域
+   由原图边缘像素延展渐糊补满。
    WebGL 不可用或减少动效时静态图照常显示。 */
 
 const VERT = `
@@ -1037,21 +1038,25 @@ function ChatPerson({
       }
       const blink = blinkValue(now);
 
-      // 完整竖图位置：以旧方形构图为基准对齐人脸——旧图宽
+      // 近景图位置：以旧方形构图为基准对齐人脸——旧图宽
       // min(122vw, 88svh)、顶边下移 7% 视口高，头发占图宽 50.1%、
-      // 左眼（观者右）在图内 (0.571, 0.399)；竖图头发占图宽 57.4%、
-      // 左眼在 (0.537, 0.207)、高宽比 2368/1088。按头发宽度等比
-      // 缩放并让眼睛落点重合，脸的大小位置与气泡相对关系不变，
-      // 向下是真实生成的礼服，不再靠边缘延展。
+      // 左眼（观者右）在图内 (0.571, 0.399)；Angela 竖图头发占
+      // 图宽 57.4%、左眼在 (0.537, 0.207)、高宽比 2368/1088。
+      // 按 widthRatio 缩放并让眼睛落点重合，脸的大小位置与气泡
+      // 相对关系不变。素材高宽比走 framing.aspect（缺省 Angela
+      // 竖图）：接近方形的半身图（玛莲娜 1010×1177）按真实比例
+      // 显示，绝不拉伸人物凑竖幅；图外区域由 shader 边缘延展
+      // 渐糊补满。anchorShiftY 把眼睛锚点整体上下移（视口高
+      // 比例），半身图上提一点，头顶留呼吸、气泡不碰脸。
       const parent = canvas.parentElement;
       const cw = parent?.clientWidth ?? 1;
       const ch = parent?.clientHeight ?? 1;
       const sqW = Math.min(cw * 1.22, ch * 0.88);
       const framing = chat.framing;
       const dispWpx = sqW * (framing?.widthRatio ?? (0.501 / 0.574));
-      const dispHpx = dispWpx * (2368 / 1088);
+      const dispHpx = dispWpx * (framing?.aspect ?? (2368 / 1088));
       const eyeX = (cw - sqW) / 2 + 0.571 * sqW;
-      const eyeY = ch * 0.07 + 0.399 * sqW;
+      const eyeY = ch * (0.07 + (framing?.anchorShiftY ?? 0)) + 0.399 * sqW;
       const dispW = dispWpx / cw;
       const dispH = dispHpx / ch;
       const ox = (eyeX - (framing?.eyeX ?? 0.537) * dispWpx) / cw;
@@ -1109,10 +1114,12 @@ function ChatPerson({
   const neutralUrl = expressionUrl("neutral") ?? staticUrl;
   const framing = chat.framing;
   const widthRatio = framing?.widthRatio ?? (0.501 / 0.574);
+  const aspect = framing?.aspect ?? (2368 / 1088);
+  const anchorShiftY = framing?.anchorShiftY ?? 0;
   const staticStyle = {
     width: `calc(min(122vw, 88svh) * ${widthRatio})`,
     left: `calc(50% - min(122vw, 88svh) / 2 + min(122vw, 88svh) * 0.571 - min(122vw, 88svh) * ${widthRatio} * ${framing?.eyeX ?? 0.537})`,
-    top: `calc(7svh + min(122vw, 88svh) * 0.399 - min(122vw, 88svh) * ${widthRatio} * 2368 / 1088 * ${framing?.eyeY ?? 0.207})`,
+    top: `calc(${(0.07 + anchorShiftY) * 100}svh + min(122vw, 88svh) * 0.399 - min(122vw, 88svh) * ${widthRatio} * ${aspect} * ${framing?.eyeY ?? 0.207})`,
   };
   return (
     <div className="absolute inset-0" aria-hidden="true">

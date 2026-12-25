@@ -62,15 +62,21 @@ export interface ChatUi {
   /** 界面里叫她的名字（档案全名太长时用，如 Dolores Abernathy → Dolores）；
    *  缺省用 character 本身。文案 {name} 与顶栏都取它。 */
   displayName?: string;
-  /** 近景构图锚点（竖图内归一化坐标）：左眼落点、显示宽度比、
+  /** 近景构图锚点（图内归一化坐标）：左眼落点、显示宽度比、
    *  形变分带纵向偏移、眨眼遮罩双眼中心与半径。缺省是 Angela
-   *  竖图的实测值；换一位角色的图就按她实测眼位配。 */
+   *  竖图的实测值；换一位角色的图就按她实测眼位配。aspect 是
+   *  素材高宽比（缺省 Angela 竖图 2368/1088；接近方形的半身图
+   *  如玛莲娜 1010×1177 就填 1177/1010，绝不拉伸人物凑竖幅）；
+   *  anchorShiftY 把眼睛锚点整体上下移（视口高比例，负值上提，
+   *  给半身图留出头顶呼吸又不让气泡碰脸）。 */
   framing?: {
     eyeX: number;
     eyeY: number;
     widthRatio: number;
     bandShift: number;
     blinkEyes: [number, number, number, number][];
+    aspect?: number;
+    anchorShiftY?: number;
   };
   /** 聊天底色（CSS background）：与近景原图背景同调，原图背景
    *  本就虚化，不叠场景虚化层。缺省回落暖灰渐变。 */
@@ -101,6 +107,12 @@ export interface PackUi {
     theme: string;
     heroAsset: string | null;
     heroAlt: string;
+    /** 主视觉裁切焦点（CSS object-position）：手机竖幅只露横幅
+     *  一小条，焦点要落在人物身上（玛莲娜在画面约 72% 处）；
+     *  缺省是西部世界构图 42% 18%。heroPositionWide 是桌面值，
+     *  缺省 center。 */
+    heroPosition?: string;
+    heroPositionWide?: string;
     wordmarkLeft: string;
     wordmarkRight: string;
     speakerName: string;

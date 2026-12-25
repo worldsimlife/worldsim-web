@@ -105,11 +105,12 @@
     "conflictsEmptyLine": "广场上暂时只有蝉鸣。",
     "threshold": {
       "theme": "day",
-      "heroAsset": null,
-      "heroAlt": "",
+      "heroAsset": "malena-doorway.webp",
+      "heroAlt": "玛莲娜倚在绿门门框边，粉色蕾丝长裙，左侧是向远处延伸的石板街道",
+      "heroPosition": "74% 16%",
       "wordmarkLeft": "CASTELCUTO",
       "wordmarkRight": "1941",
-      "speakerName": "玛莲娜",
+      "speakerName": "西西里的美丽传说 · Malèna",
       "greeting": "「她正穿过广场。」",
       "greetingChars": 9.5,
       "returningSuffix": "您回来了。」",
@@ -131,14 +132,14 @@
     "reception": {
       "wordmark": "CASTELCUTO · PIAZZA DEL DUOMO",
       "speakerName": "玛莲娜",
-      "heroAsset": null,
-      "heroAlt": "",
-      "opening": "正午的广场被晒得发白，蝉鸣压过一切。她从教堂台阶下走过来，黑色裙子，步子不快不慢，像早就习惯了全镇的目光落在自己身上——露天座位区的男人们停了话头，泉边的女人们交换了一个眼神。\n\n她在你面前停了一瞬。不是迎接，更像是确认你这个陌生人会不会也成为目光的一部分。「您是新来的。」她说，声音很轻，「Castelcuto 不大。您站在这里，全镇今晚就会知道您的名字——所以，先告诉我，您来这里找什么？」",
+      "heroAsset": "malena-doorway.webp",
+      "heroAlt": "玛莲娜站在 Castelcuto 的绿门门廊前",
+      "opening": "正午的广场被晒得发白，蝉鸣压过一切。她从教堂台阶下走过来，提着菜篮，素色裙子，步子不快不慢，背脊挺直，目光落在前方两米处——露天座位区的男人们停了话头，泉边的女人们交换了一个眼神，没有人跟她打招呼。\n\n你站在泉边，正挡在她去市场的路上。她停下脚步，没有看你。\n\n「……有事吗。」",
       "openingChoices": [
-        "我只是路过，想看看这个镇子",
-        "我听说这里有个女人，全镇都在谈论她",
-        "（不说话，先让开路，看着她走过去）",
-        "请问，哪里可以找到住处？"
+        "（让开路，什么也不说）",
+        "抱歉，我刚到 Castelcuto，想找个住处",
+        "他们为什么都看着你？",
+        "（看着她，一时没说话）"
       ],
       "fallbackChoices": [
         "先听她继续说",
@@ -149,7 +150,7 @@
       "boardingLabel": "蝉鸣里，广场的人声渐渐围上来…",
       "stayLabel": "先停留一会儿",
       "stayMessage": "先不走进广场。我还想在这里多站一会儿，玛莲娜。",
-      "waitingLine": "她看着你，像在决定要不要相信你",
+      "waitingLine": "她没有立刻回答",
       "inputLabel": "对玛莲娜说",
       "inputPlaceholder": "回应她——或者追问、退开、沉默…",
       "inputWaitingPlaceholder": "她在想…",
@@ -264,14 +265,17 @@
     "sceneVisuals": [
       {
         "locationPattern": "Piazza|广场",
-        "alt": "Castelcuto 主广场：教堂、泉边与露天座位区"
+        "alt": "Castelcuto 主广场：教堂、泉边与露天座位区",
+        "asset": "castelcuto.webp"
       },
       {
         "locationPattern": "Vittorio|街道|街",
-        "alt": "Via Vittorio Emanuele 的石板街道"
+        "alt": "Via Vittorio Emanuele 的石板街道",
+        "asset": "castelcuto.webp"
       },
       {
-        "alt": "Castelcuto 的一角"
+        "alt": "Castelcuto 的一角",
+        "asset": "castelcuto.webp"
       }
     ],
     "sceneCaption": {
@@ -280,6 +284,80 @@
       "brightMuted": "#9c4a2f",
       "darkInk": "#f3ead8",
       "darkMuted": "#d8c690"
+    },
+    "chat": {
+      "character": "Malèna",
+      "entryLabel": "和 {name} 聊聊",
+      "shortLabel": "聊聊",
+      "backLabel": "← 回到故事",
+      "historyLabel": "交谈记录",
+      "inputLabel": "对 {name} 说",
+      "inputPlaceholder": "对她说点什么…",
+      "inputWaitingPlaceholder": "她在想…",
+      "sendLabel": "发送",
+      "stopLabel": "让她停一下",
+      "accent": "#9c4a2f",
+      "onAccent": "#fff6e8",
+      "waitingLine": "她在想",
+      "emptyInputError": "说点什么再送出去。",
+      "turnError": "这句话没能递到她面前。点「再说一次」她会接着听，不必重打。",
+      "retryLabel": "再说一次",
+      "openingFallback": "「……是您。」她把菜篮换到另一只手，声音很低。「有事就说吧。站太久，他们会看的。」",
+      "expressions": {
+        "neutral": "malena-chat/neutral.webp",
+        "happy": "malena-chat/happy.webp",
+        "laugh": "malena-chat/laugh.webp",
+        "shy": "malena-chat/shy.webp",
+        "surprised": "malena-chat/surprised.webp",
+        "sad": "malena-chat/sad.webp",
+        "angry": "malena-chat/angry.webp",
+        "thinking": "malena-chat/thinking.webp",
+        "troubled": "malena-chat/troubled.webp",
+        "sleepy": "malena-chat/sleepy.webp"
+      },
+      "closedEyes": "malena-chat/closed-eyes.webp",
+      "backdrop": "linear-gradient(180deg, #d9c4a3, #e8dcc4 45%, #f3ead8)",
+      "alt": "玛莲娜的近景：深色长卷发披在肩头，珍珠耳钉，浅粉色蕾丝长裙，双手在腰前交叠，站在绿门与石墙的门廊前",
+      "receptionBackLabel": "← 回到接待",
+      "framing": {
+        "eyeX": 0.522,
+        "eyeY": 0.216,
+        "widthRatio": 1.47,
+        "bandShift": -0.04,
+        "aspect": 1.1653,
+        "anchorShiftY": -0.04,
+        "blinkEyes": [
+          [
+            0.434,
+            0.22,
+            0.034,
+            0.022
+          ],
+          [
+            0.522,
+            0.212,
+            0.034,
+            0.022
+          ]
+        ]
+      },
+      "displayName": "玛莲娜",
+      "characters": {
+        "Gennaro": {
+          "displayName": "詹纳罗",
+          "expressions": {},
+          "closedEyes": null,
+          "accent": "#6e5a41",
+          "onAccent": "#fff6e8",
+          "backdrop": "linear-gradient(180deg, #e9dcc0 0%, #e2d0ac 45%, #d3ba8c 100%)",
+          "alt": "詹纳罗",
+          "waitingLine": "他在想",
+          "inputPlaceholder": "对詹纳罗说点什么…",
+          "openingFallback": "「坐。广场上的事，慢慢说。」",
+          "inputWaitingPlaceholder": "他在想…",
+          "stopLabel": "让他停一下"
+        }
+      }
     }
   }
 }

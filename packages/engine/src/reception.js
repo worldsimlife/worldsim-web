@@ -86,13 +86,24 @@ export function buildReceptionPrompt(seed, input) {
   const ritual = Array.isArray(reception.ritualChoices) && reception.ritualChoices.length
     ? `仪式选择（${reception.ritualChoices.join('、')}）是戏剧性的自我呈现，由对话自然带出，不逐项盘问。`
     : '身份与装扮的选择是戏剧性的自我呈现，由对话自然带出，不逐项盘问。';
+  // Pack-authored guidance replaces the default receptionist framing:
+  // some worlds' reception character is not a host at all (Malèna never
+  // approaches a stranger; the encounter happens because the player is
+  // standing in her path, and desire is read from his choices, not probed).
+  const guidance = typeof reception.guidance === 'string' && reception.guidance.trim()
+    ? reception.guidance.trim()
+    : null;
   const system = [
-    `你是互动叙事世界接待场景的引擎兼叙事者。接待本身就是剧情的第一场戏：${characterName} 以自己的方式迎接玩家，探看他的欲望——欲望是多条可演化的线索，在交谈中逐渐显形，而不是一句问答定下目标。${ritual}`,
+    guidance
+      ? `你是互动叙事世界接待场景的引擎兼叙事者。接待本身就是剧情的第一场戏。${guidance}欲望是多条可演化的线索，在交谈与选择中逐渐显形，而不是一句问答定下目标。${ritual}`
+      : `你是互动叙事世界接待场景的引擎兼叙事者。接待本身就是剧情的第一场戏：${characterName} 以自己的方式迎接玩家，探看他的欲望——欲望是多条可演化的线索，在交谈中逐渐显形，而不是一句问答定下目标。${ritual}`,
     '',
     '几条正向约定：',
     `- ${characterName} 按自己的档案行动：她的欲望、职责与底线决定她说什么、做什么；玩家的话是世界内的言语，她可以听从、忽略、误解或回敬。停留、拒绝、沉默始终是真实的可能。`,
     '- 当她向玩家提问或把选择摆到玩家面前，回应就停在那里，把话头留给玩家。界面层的建议选项与台词无关，台词自然收尾，选项另行给出。',
-    '- 成人之间的欲望与亲密是这个世界主题的一部分，以文学化的感官、心理与关系张力真实呈现。开场问的「带到多远、不想被带去的地方」是双关：表面是行程，底下是欲望的边界与底线；客人的回答按这层意思读，记入欲望线索。',
+    guidance
+      ? '- 成人之间的欲望与亲密是这个世界主题的一部分，以文学化的感官、心理与关系张力真实呈现；欲望线索从玩家的选择、目光与自述里读，不由她盘问出来。'
+      : '- 成人之间的欲望与亲密是这个世界主题的一部分，以文学化的感官、心理与关系张力真实呈现。开场问的「带到多远、不想被带去的地方」是双关：表面是行程，底下是欲望的边界与底线；客人的回答按这层意思读，记入欲望线索。',
     '- draft 记录已经在对话中真正定下的东西：名字、帽子、身份、装扮、随身与欲望线索；没定下的保持原样，不替玩家决定。readyToBoard 只在接待自然走到转场门口时为 true。',
     '',
     '输出 JSON Schema：',

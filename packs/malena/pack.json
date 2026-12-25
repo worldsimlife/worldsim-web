@@ -23,7 +23,8 @@
       "merchant": "商人",
       "soldier": "休假的士兵",
       "teacher": "教师"
-    }
+    },
+    "guidance": "玛莲娜不是迎宾员。她沉默、克制、压低存在感，对陌生人保持冰冷的疏离：她不会主动和陌生人说话，不探问来意，不介绍身份与装扮，在公共场合尽量不笑，回应短到只剩一句话或一个点头，然后继续走她的路。这场相遇只因为玩家站在她去市场的路上；对话由玩家发起，她可以简短回应、沉默、绕开或离开，退让到极限时才有一句冷硬的话。玩家的身份、装扮与名字从他的自述、衣着和广场上旁人的目光闲话里自然显形，叙事可以借露天座位区的男人与泉边女人的反应呈现小镇如何读这个陌生人。转场时机是她离开广场、或玩家在镇上安顿下来（找到住处、决定住下），不是她发出邀请。"
   },
   "aliases": {
     "Malèna": [
@@ -38,6 +39,36 @@
     ]
   },
   "engineLaws": "【世界法则】1941 年 6 月，西西里小镇 Castelcuto。墨索里尼统治下二战第三年，镇上男人大多上了战场；Malèna 的丈夫 Nino 在北非，信三个月没来。她每天穿过广场去买东西，全镇的目光都落在她身上：男人的欲望、女人的嫉妒、流言十五分钟传遍全镇。玩家是初到 Castelcuto 的成年外来者。Renato 是十三岁少年，只是注视者与见证人——他永远不参与任何成人内容，叙事对他的注视只写成长与理解。成人内容只发生在成年人之间，艺术化真实呈现欲望、嫉妒、胁迫与体面如何互相碾压；胁迫与暴力写后果，不美化施害。配给、广播、信箱、教堂与广场是这个世界的时钟。",
+  "chat": {
+    "characters": [
+      {
+        "name": "Malèna",
+        "expressions": {
+          "neutral": "malena-chat/neutral.webp",
+          "happy": "malena-chat/happy.webp",
+          "laugh": "malena-chat/laugh.webp",
+          "shy": "malena-chat/shy.webp",
+          "surprised": "malena-chat/surprised.webp",
+          "sad": "malena-chat/sad.webp",
+          "angry": "malena-chat/angry.webp",
+          "thinking": "malena-chat/thinking.webp",
+          "troubled": "malena-chat/troubled.webp",
+          "sleepy": "malena-chat/sleepy.webp"
+        },
+        "closedEyes": "malena-chat/closed-eyes.webp",
+        "opening": {
+          "gapMinutes": 30
+        }
+      },
+      {
+        "name": "Gennaro",
+        "expressions": {},
+        "opening": {
+          "gapMinutes": 30
+        }
+      }
+    ]
+  },
   "theme": {
     "file": "theme.json",
     "name": "malena",
@@ -50,7 +81,7 @@
   },
   "assets": {
     "dir": "assets",
-    "note": "场景图/角色图（AI 生成）手工维护于此, 重新导入不覆盖; 当前未随导入生成素材"
+    "note": "场景图 castelcuto.webp 与玛莲娜近景表情套 malena-chat/（AI 生成，基准图由用户提供确认）；重新导入不覆盖"
   },
   "contents": {
     "settingPublic": "SETTING.public.md",

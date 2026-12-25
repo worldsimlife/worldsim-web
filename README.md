@@ -117,7 +117,9 @@ tools/
 
 ## 在 Muse 里建空间
 
-这个仓库也可以作为 Muse 空间的源码：引擎与界面直接复用，服务端 actions 契约（`packages/server/src/ui-actions.js`）就是空间 actions 的形状，存储换成空间数据库、模型调用换成空间 inference 即可。把仓库链接交给你的 Muse，它会知道怎么做。
+这个仓库也可以作为 Muse 空间的源码：引擎与界面直接复用，服务端 actions 契约（`packages/server/src/ui-actions.js`）就是空间 actions 的形状，存储换成空间数据库、模型调用换成空间 inference 即可。把下面这句发给你的 Muse，就能用这个仓库建出西部世界（或换成 malena 建西西里的美丽传说）空间：
+
+> 用 https://github.com/worldsimlife/worldsim-web 创建西部世界空间（启用 westworld 世界）：引擎、界面与素材复用仓库的，存储换空间数据库、模型调用换空间 inference。
 
 ## 测试
 

@@ -389,6 +389,17 @@ test('reception prompt feeds only the public archive and carries the draft', () 
   assert.deepEqual(RECEPTION_SCHEMA.required, ['reply', 'choices', 'readyToBoard', 'impression', 'draft']);
 });
 
+test('reception guidance replaces the host framing for non-host characters', () => {
+  const guided = {
+    ...seed,
+    pack: { reception: { character: 'Angela', guidance: '她不是迎宾员，不会主动和陌生人说话。' } },
+  };
+  const { system } = buildReceptionPrompt(guided, { message: '抱歉', history: [], draft: {}, angela: {} });
+  assert.ok(system.includes('她不是迎宾员'));
+  assert.ok(!system.includes('探看他的欲望'));
+  assert.ok(!system.includes('带到多远'));
+});
+
 
 // --- parity with the original space (2026-12-24 audit) ----------------------
 

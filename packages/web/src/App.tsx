@@ -213,16 +213,23 @@ function HomeView({ ui, packId, onStart, onPlay }: { ui: PackUi; packId: string;
           <img
             src={heroUrl}
             alt={th.heroAlt}
-            className="absolute inset-0 h-full w-full object-cover object-[42%_18%] sm:object-center"
+            className="absolute inset-0 h-full w-full object-cover object-[var(--hero-pos)] sm:object-[var(--hero-pos-wide)]"
+            style={{
+              "--hero-pos": th.heroPosition ?? "42% 18%",
+              "--hero-pos-wide": th.heroPositionWide ?? "center",
+            } as CSSProperties}
           />
         )}
+        {/* 文字区渐变：底部与左侧的 fade 洗到副标题高度仍留一层，
+            压在深色门洞/阴影上的斜体字也读得清；上半部画面不洗，
+            构图保持原样。 */}
         <div
           className="absolute inset-0"
-          style={{ background: `linear-gradient(to top, ${th.palette.fade}eb, transparent, transparent)` }}
+          style={{ background: `linear-gradient(to top, ${th.palette.fade}f2, ${th.palette.fade}73 34%, transparent 62%)` }}
         />
         <div
           className="absolute inset-0"
-          style={{ background: `linear-gradient(to right, ${th.palette.fade}8c, transparent, transparent)` }}
+          style={{ background: `linear-gradient(to right, ${th.palette.fade}a6, transparent 55%)` }}
         />
 
         <div className="relative mx-auto flex min-h-[100svh] w-full max-w-5xl flex-col px-5 pb-14 pt-14 sm:px-8">
