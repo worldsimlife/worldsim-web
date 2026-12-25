@@ -65,7 +65,8 @@ export const SETTLEMENT_SCHEMA = {
           note: { type: 'string', description: '他对玩家的印象（可见层）。' },
           dilemma: { type: 'string', description: '他自身正面对的拉扯（可见层），没有就留空。' },
           condition: { type: 'string' },
-          outfitAdd: stringArray,
+          outfit: { ...stringArray, description: '装扮变化时给出此刻完整装扮清单（每件一个短语，含状态），整表替换旧清单。' },
+        outfitAdd: stringArray,
           outfitRemove: stringArray,
           itemsAdd: stringArray,
           itemsRemove: stringArray,
@@ -120,6 +121,7 @@ export const SETTLEMENT_SCHEMA = {
       properties: {
         name: { type: 'string' },
         identity: { type: 'string' },
+        outfit: { ...stringArray, description: '装扮变化时给出此刻完整装扮清单（每件一个短语，含状态），整表替换旧清单。' },
         outfitAdd: stringArray,
         outfitRemove: stringArray,
         inventoryAdd: stringArray,

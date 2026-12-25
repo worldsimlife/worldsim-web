@@ -609,7 +609,7 @@ test('chat: absent character hears nothing of the current scene', () => {
     sceneTitle: '正午的对峙',
     promises: [{ id: 'p1', from: 'Angela', to: 'Guest', text: '明早在车站等他', status: 'open', turn: 9 }],
     memories: [
-      { turn: 9, text: '她在客房里睡着了', characters: ['Angela'] },
+      { turn: 9, day: 1, text: '她在客房里睡着了', characters: ['Angela'] },
       { turn: 10, text: 'DOLORES-ONLY-MEMORY', characters: ['Dolores'] },
     ],
     recentTurns: [{
@@ -653,7 +653,10 @@ test('chat: absent character hears nothing of the current scene', () => {
     character: 'Angela', kind: 'reply', message: '你还好吗', phaseLabel: '正午',
   });
   assert.ok(inScene.user.includes('正午的对峙'));
-  assert.ok(inScene.user.includes('RECENT-SCENE-NARRATION'));
+  // Scripted tier: scene and the player's words, not the narrator's
+  // third-person rendering (channel filtering by tier).
+  assert.ok(!inScene.user.includes('RECENT-SCENE-NARRATION'));
+  assert.ok(inScene.user.includes('拔枪'));
   assert.ok(!inScene.user.includes('DOLORES-ONLY-MEMORY'));
   assert.ok(!inScene.user.includes('上次同场'));
 });
@@ -854,4 +857,27 @@ test('reception: prompt echoes a close-up chat held during reception', () => {
   assert.ok(user.includes('刚才近距离交谈里说过的话'));
   assert.ok(user.includes('明早陪他去车站'));
   assert.ok(user.includes('他愿意把心里话说给她听'));
+});
+
+
+test('tier caps: script archive hides awakened layer, awakened keeps all', async () => {
+  const { visibleArchive, tierCapLine, scheduleLine, memoryVisibleTo } =
+    await import('../src/tier.js');
+  const arch = [
+    '- **表层（日常）：** 在酒馆弹琴，让客人满意',
+    '- **深层（心底的冲动）：** 不再想被任何人碰',
+    '- **醒悟向往（若她醒来）：** 第一次说想要',
+    '她坐在钢琴前，笑容带着一点醉意。',
+  ].join('\n');
+  const script = visibleArchive(arch, '脚本');
+  assert.ok(script.includes('弹琴'));
+  assert.ok(!script.includes('不再想被任何人碰'));
+  assert.ok(!script.includes('第一次说想要'));
+  assert.equal(visibleArchive(arch, '觉醒'), arch);
+  assert.ok(tierCapLine('脚本').includes('正常的一天'));
+  const eng = '| 08:30-10:00 | Mariposa·钢琴角落 | 坐在钢琴前弹琴 |';
+  assert.ok(scheduleLine(eng, '上午').includes('钢琴角落'));
+  assert.equal(memoryVisibleTo({ day: 3 }, '脚本', 4), false);
+  assert.equal(memoryVisibleTo({ day: 4 }, '脚本', 4), true);
+  assert.equal(memoryVisibleTo({ day: 3 }, '觉醒', 4), true);
 });

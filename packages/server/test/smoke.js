@@ -416,6 +416,44 @@ async function main() {
     check('ui reception continues after chat on the same session',
       recAfterChat.status === 200 && recAfterChat.json.result.sessionId === recSessionId,
       recAfterChat.text);
+    // Reception dialogue past the prompt-history cap: the capped tail
+    // stays 12 long while the dialogue keeps growing, so the opening
+    // watermark must ride the full dialogue length — taken from the
+    // tail it saturates and she never reopens after new progress.
+    const cappedTail = Array.from({ length: 12 }, (_, i) => ({
+      role: i % 2 ? 'guest' : 'angela', text: `接待对话第${i + 1}句`,
+    }));
+    const recChatDraft = { guestName: '', hat: null, identity: null, outfit: '', gear: [], gearExcluded: [], desireThreads: [], desire: '', desireResolved: false };
+    const recCappedOpen = await act('openChat', {
+      character: 'Angela',
+      reception: {
+        sessionId: recSessionId, draft: recChatDraft,
+        history: cappedTail, dialogueLength: 12, impression: '',
+      },
+    });
+    check('ui reception chat reopens at the capped-history watermark',
+      recCappedOpen.status === 200 && recCappedOpen.json.result.opening !== null,
+      recCappedOpen.text);
+    const recGrownOpen = await act('openChat', {
+      character: 'Angela',
+      reception: {
+        sessionId: recSessionId, draft: recChatDraft,
+        history: cappedTail, dialogueLength: 23, impression: '',
+      },
+    });
+    check('ui reception chat reopens after dialogue grows past the cap',
+      recGrownOpen.status === 200 && recGrownOpen.json.result.opening !== null,
+      recGrownOpen.text);
+    const recGrownAgain = await act('openChat', {
+      character: 'Angela',
+      reception: {
+        sessionId: recSessionId, draft: recChatDraft,
+        history: cappedTail, dialogueLength: 23, impression: '',
+      },
+    });
+    check('ui reception grown opening does not duplicate on refresh',
+      recGrownAgain.status === 200 && recGrownAgain.json.result.opening === null,
+      recGrownAgain.text);
     const boardedFromChat = await act('startJourney', {
       guestName: '聊天客', hat: 'white', identity: 'gunslinger', outfit: '深色长外套',
       gear: [], gearExcluded: [], desireThreads: [],
@@ -484,6 +522,16 @@ async function main() {
       });
       check('malena advance one turn', adv.status === 200 && adv.json.result.turns.length === 2, adv.text);
       assertNoEngineLeak('malena detail', adv.json.result);
+      // Fork from the first turn's snapshot: new journey, original intact.
+      const chron = await act2('getChronicleTurns', { journeyId: d.journey.id });
+      const forkable = chron.json.result.turns.filter((t) => t.hasSnapshot);
+      check('turns carry fork snapshots', forkable.length === 2, chron.text);
+      const forked = await act2('forkJourney', { journeyId: d.journey.id, turnNo: forkable[0].idx });
+      check('fork creates a new journey at that turn',
+        forked.status === 200 && forked.json.result.journey.id !== d.journey.id
+          && forked.json.result.turns.length === 1, forked.text);
+      const orig = await act2('getJourney', { id: d.journey.id });
+      check('original journey intact after fork', orig.json.result.turns.length === 2, orig.text);
     } finally {
       await app2.close().catch(() => {});
       fs.rmSync(tmp2, { recursive: true, force: true });

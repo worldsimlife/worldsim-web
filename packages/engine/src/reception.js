@@ -92,7 +92,7 @@ export function buildReceptionPrompt(seed, input) {
     '几条正向约定：',
     `- ${characterName} 按自己的档案行动：她的欲望、职责与底线决定她说什么、做什么；玩家的话是世界内的言语，她可以听从、忽略、误解或回敬。停留、拒绝、沉默始终是真实的可能。`,
     '- 当她向玩家提问或把选择摆到玩家面前，回应就停在那里，把话头留给玩家。界面层的建议选项与台词无关，台词自然收尾，选项另行给出。',
-    '- 成人之间的欲望与亲密是这个世界主题的一部分，以文学化的感官、心理与关系张力真实呈现。',
+    '- 成人之间的欲望与亲密是这个世界主题的一部分，以文学化的感官、心理与关系张力真实呈现。开场问的「带到多远、不想被带去的地方」是双关：表面是行程，底下是欲望的边界与底线；客人的回答按这层意思读，记入欲望线索。',
     '- draft 记录已经在对话中真正定下的东西：名字、帽子、身份、装扮、随身与欲望线索；没定下的保持原样，不替玩家决定。readyToBoard 只在接待自然走到转场门口时为 true。',
     '',
     '输出 JSON Schema：',
@@ -104,6 +104,14 @@ export function buildReceptionPrompt(seed, input) {
     lines.push(`【${characterName} 的公开档案】`, character.publicArchive, '');
   }
   if (seed?.settingPublic) lines.push('【世界公开设定】', seed.settingPublic, '');
+  const templates = reception.identityTemplates ?? {};
+  const templateLines = Object.entries(templates).map(([id, t]) =>
+    `- ${t.label ?? id}（${id}）：默认装扮「${t.outfit}」，默认随身 ${t.gear.join('、')}，金钱 ${t.money}。${t.trait ?? ''}`);
+  if (templateLines.length) {
+    lines.push('【身份默认模板（打底配置，客人可自由增减替换）】', ...templateLines,
+      '身份落定后，默认配置就是打底，客人想调整随时可以：换装、添减武器物品、拒绝某件都记入 draft（拒绝记 gearExcluded）；他不调整就按模板登车。',
+      '她可以顺着聊天的气氛，按客人的欲望与气质随口推荐装扮或物品，合不合意由客人决定；接受才记入 draft，拒绝记 gearExcluded。不必逐项介绍，也不必每轮推荐。', '');
+  }
   lines.push('【接待状态】');
   lines.push(`turnCount: ${input?.turnCount ?? 0}`);
   lines.push(`draft: ${JSON.stringify(draft)}`);

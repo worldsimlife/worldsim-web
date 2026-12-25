@@ -6,6 +6,7 @@
 // sanitizeVisible, never from engine archives.
 
 import { randomUUID } from 'node:crypto';
+import { gzipSync, gunzipSync } from 'node:zlib';
 import { sanitizeVisible } from './visible.js';
 
 const now = () => new Date().toISOString();
@@ -39,6 +40,29 @@ function identityLabel(state, labels = FALLBACK_IDENTITY_LABELS) {
   const identity = state.player?.identity ?? '';
   return labels[identity] ?? FALLBACK_IDENTITY_LABELS[identity] ?? (identity || '游客');
 }
+
+
+// Identity templates are pack configuration: a default outfit, gear,
+// money and reputation to start from. Reception choices freely mix:
+// chosen gear replaces same-kind template items, refused gear is
+// removed, new kinds are appended. The template never locks the guest.
+const ITEM_KEYS = ['左轮', '步枪', '霰弹', '手枪', '枪套', '猎刀', '怀表', '账本', '汇票', '通缉令', '手铐', '医药箱', '吗啡', '解剖笔记', '马'];
+const itemKey = (name) => ITEM_KEYS.find((k) => name.includes(k)) ?? null;
+const sameItem = (a, b) => {
+  const ka = itemKey(a); const kb = itemKey(b);
+  return (ka && ka === kb) || a.includes(b) || b.includes(a);
+};
+export function mergeGear(template, chosen, excluded) {
+  let gear = (template ?? []).filter((g) => !(excluded ?? []).some((x) => sameItem(g, x)));
+  for (const raw of chosen ?? []) {
+    const item = String(raw).trim().slice(0, 40);
+    if (!item) continue;
+    const at = gear.findIndex((g) => sameItem(g, item));
+    if (at >= 0) gear[at] = item; else gear.push(item);
+  }
+  return gear.slice(0, 20);
+}
+const splitOutfit = (text) => String(text ?? '').split(/[、，]/).map((x) => x.trim()).filter(Boolean);
 
 function normalizeDraft(raw) {
   const d = raw && typeof raw === 'object' ? raw : {};
@@ -77,8 +101,15 @@ function normalizeSessionState(raw, legacyAngela) {
       note: typeof a.note === 'string' ? a.note : '',
       dilemma: typeof a.dilemma === 'string' ? a.dilemma : '',
     },
+    // storyMark/sessionTag ride along: dropping them here would erase
+    // the opening watermark on every load and reopen her every entry.
     chat: st.chat && Array.isArray(st.chat.messages)
-      ? { messages: st.chat.messages, lastChatAt: st.chat.lastChatAt ?? null }
+      ? {
+        messages: st.chat.messages,
+        lastChatAt: st.chat.lastChatAt ?? null,
+        ...(Number.isFinite(st.chat.storyMark) ? { storyMark: st.chat.storyMark } : {}),
+        ...(st.chat.sessionTag ? { sessionTag: st.chat.sessionTag } : {}),
+      }
       : null,
     promises: Array.isArray(st.promises) ? st.promises : [],
     results: st.results && typeof st.results === 'object' ? st.results : {},
@@ -198,6 +229,18 @@ export function createUiActions(deps) {
     sessionState.chat = state.chat?.[character] ?? null;
   }
 
+  // Reception opening watermark: how far the reception dialogue has
+  // come. The client sends the full dialogue length alongside the
+  // capped history tail it feeds the prompt — the tail's length
+  // saturates at the cap, so a watermark taken from it stops rising
+  // and she never reopens after the reception moves on. Older clients
+  // without the field fall back to the tail length.
+  function receptionStoryMark(reception) {
+    const full = reception?.dialogueLength;
+    if (Number.isFinite(full) && full >= 0) return Math.floor(full);
+    return (Array.isArray(reception?.history) ? reception.history : []).length;
+  }
+
   const journeyRow = (id) =>
     db.prepare('SELECT * FROM journeys WHERE id = ?').get(id) ?? null;
 
@@ -216,6 +259,7 @@ export function createUiActions(deps) {
       phase: phaseLabel(row.time_of_day),
       location: row.location ?? '',
       sceneTitle: row.scene_title ?? '',
+      hasSnapshot: row.has_snapshot === 1,
     };
   }
 
@@ -240,6 +284,7 @@ export function createUiActions(deps) {
       phase: phaseLabel(row.time_of_day),
       location: row.location ?? '',
       sceneTitle: row.scene_title ?? '',
+      hasSnapshot: row.has_snapshot === 1,
     };
   }
 
@@ -248,7 +293,7 @@ export function createUiActions(deps) {
     const vis = visible(state);
     const seedChars = new Map((seed()?.characters ?? []).map((c) => [c.name, c]));
     const turnRows = db
-      .prepare('SELECT * FROM turns WHERE journey_id = ? ORDER BY turn_no DESC LIMIT ?')
+      .prepare('SELECT id, turn_no, client_turn_id, action, narration, options_json, day, time_of_day, scene_title, location, created_at, (state_gz IS NOT NULL) AS has_snapshot FROM turns WHERE journey_id = ? ORDER BY turn_no DESC LIMIT ?')
       .all(row.id, TURN_WINDOW)
       .reverse();
     const total = db
@@ -333,7 +378,7 @@ export function createUiActions(deps) {
         conflicts,
         memories: (state.memories ?? []).map((m) => m.text),
         outfit: (state.player?.outfit ?? []).join('、'),
-        inventory: state.player?.inventory ?? [],
+        inventory: vis.player?.inventory ?? state.player?.inventory ?? [],
         sceneItems: (vis.sceneItems ?? []).map((i) => ({
           name: i.name,
           location: i.location ?? (i.holder ? `在 ${i.holder} 手里` : ''),
@@ -410,13 +455,16 @@ export function createUiActions(deps) {
     const vis = visible(state);
     db.prepare(
       `INSERT INTO turns (id, journey_id, turn_no, client_turn_id, action, narration,
-         options_json, day, time_of_day, scene_title, location, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         options_json, day, time_of_day, scene_title, location, created_at, state_gz)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       randomUUID(), journeyId, turnNo, clientTurnId, action, settlement.narration,
       JSON.stringify((vis.options ?? []).slice(0, 3)),
       state.day ?? 1, state.timeOfDay ?? null, state.sceneTitle ?? null,
       state.location ?? null, now(),
+      // Fork point: gzipped state after this turn. Same string the
+      // journey row already stores; ~10ms, no extra model call.
+      gzipSync(JSON.stringify(state)),
     );
   }
 
@@ -661,19 +709,27 @@ function nowText(now, timezone) {
       const identity = typeof args.identity === 'string' && args.identity
         ? args.identity
         : (cfg.defaultIdentity ?? 'guest');
-      const label = identityLabels()[identity] ?? identity;
+      const templates = cfg.identityTemplates ?? {};
+      const template = templates[identity] ?? templates[identity === 'bounty-hunter' ? 'bounty' : ''] ?? null;
+      const label = template?.label ?? identityLabels()[identity] ?? identity;
+      const hat = args.hat === 'black' ? 'black' : 'white';
+      const outfitText = args.outfit ? String(args.outfit) : (template?.outfit ?? '');
+      const outfit = splitOutfit(outfitText);
+      if (!outfitText.includes('帽')) outfit.unshift(hat === 'black' ? '黑帽' : '白帽');
       const state = engine.createInitialState(s, {
         playerName: guestName,
         identity: label,
-        outfit: args.outfit ? [String(args.outfit)] : [],
-        inventory: Array.isArray(args.gear) ? args.gear : [],
+        outfit,
+        inventory: mergeGear(template?.gear, Array.isArray(args.gear) ? args.gear : [], args.gearExcluded),
+        money: template?.money,
+        reputation: template ? template.reputation + (hat === 'white' ? 5 : -5) : undefined,
         phase: 'journey',
         location: transition.location ?? cfg.initialScene ?? '',
         sceneTitle: transition.sceneTitle ?? '',
         timeOfDay: transition.timeOfDay ?? '清晨',
       });
       state.packId = state.packId || packId;
-      state.player.hat = args.hat === 'black' ? 'black' : 'white';
+      state.player.hat = hat;
       state.player.identityLabel = label;
       state.desireThreads = (Array.isArray(args.desireThreads) ? args.desireThreads : [])
         .filter((t) => typeof t === 'string' && t.trim())
@@ -775,7 +831,7 @@ function nowText(now, timezone) {
     async getEarlierTurns(args) {
       const rows = db
         .prepare(
-          'SELECT * FROM turns WHERE journey_id = ? AND turn_no < ? ORDER BY turn_no DESC LIMIT ?',
+          'SELECT id, turn_no, client_turn_id, action, narration, options_json, day, time_of_day, scene_title, location, created_at, (state_gz IS NOT NULL) AS has_snapshot FROM turns WHERE journey_id = ? AND turn_no < ? ORDER BY turn_no DESC LIMIT ?',
         )
         .all(args.journeyId, args.beforeIdx, Math.min(args.limit ?? 20, 100))
         .reverse();
@@ -786,7 +842,7 @@ function nowText(now, timezone) {
       const row = journeyRow(args.journeyId);
       if (!row) throw new Error('这段旅程找不到了。');
       const rows = db
-        .prepare('SELECT * FROM turns WHERE journey_id = ? ORDER BY turn_no ASC')
+        .prepare('SELECT id, turn_no, client_turn_id, action, narration, options_json, day, time_of_day, scene_title, location, created_at, (state_gz IS NOT NULL) AS has_snapshot FROM turns WHERE journey_id = ? ORDER BY turn_no ASC')
         .all(args.journeyId);
       const state = JSON.parse(row.state_json);
       return {
@@ -806,6 +862,40 @@ function nowText(now, timezone) {
         'INSERT INTO saves (id, journey_id, name, turn_no, state_json, created_at) VALUES (?, ?, ?, ?, ?, ?)',
       ).run(id, args.journeyId, name, state.turn ?? 0, row.state_json, now());
       return { save: { id, name } };
+    },
+
+    async forkJourney(args) {
+      const row = journeyRow(args.journeyId);
+      if (!row) throw new Error('这段旅程找不到了。');
+      const turn = db
+        .prepare('SELECT turn_no, state_gz FROM turns WHERE journey_id = ? AND turn_no = ?')
+        .get(args.journeyId, args.turnNo);
+      if (!turn?.state_gz) throw new Error('这一幕没有留下分叉点。');
+      const stateJson = gunzipSync(turn.state_gz).toString('utf8');
+      const state = JSON.parse(stateJson);
+      const id = randomUUID();
+      const ts = now();
+      db.exec('BEGIN');
+      try {
+        db.prepare(
+          `INSERT INTO journeys (id, pack_id, player_name, phase, state_json, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        ).run(id, packId, state.player?.name ?? null, state.phase ?? 'journey', stateJson, ts, ts);
+        // Copy the chronicle up to the fork turn inside the database;
+        // snapshots ride along so the fork can fork again.
+        db.prepare(
+          `INSERT INTO turns (id, journey_id, turn_no, client_turn_id, action, narration,
+             options_json, day, time_of_day, scene_title, location, created_at, state_gz)
+           SELECT lower(hex(randomblob(16))), ?, turn_no, client_turn_id, action, narration,
+             options_json, day, time_of_day, scene_title, location, created_at, state_gz
+           FROM turns WHERE journey_id = ? AND turn_no <= ?`,
+        ).run(id, args.journeyId, args.turnNo);
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+      return detail(journeyRow(id));
     },
 
     async loadSave(args) {
@@ -868,12 +958,10 @@ function nowText(now, timezone) {
         };
         const rec = engine.chatRecord(state, character);
         const nowDate = new Date();
-        // Reception watermark: how far the reception dialogue has come
-        // since the last chat; new progress reopens with a fresh line.
-        const storyMark = (Array.isArray(args.reception.history)
-          ? args.reception.history : []).length;
+        // New reception progress since the last chat reopens fresh.
+        const storyMark = receptionStoryMark(args.reception);
         if (!engine.chatOpeningDue(state, character,
-          { ...scene, storyMark }, nowDate.getTime())) {
+          { ...scene, storyMark, sessionTag: sessionId }, nowDate.getTime())) {
           return {
             character, present: true, scene, sessionId,
             messages: rec.messages, opening: null,
@@ -892,7 +980,7 @@ function nowText(now, timezone) {
         const out = await complete(messages, engine.CHAT_SCHEMA);
         const result = engine.applyChatSettlement(state, character, out, {
           kind: 'opening', replyId: randomUUID(), at: nowDate.toISOString(),
-          phaseLabel: scene.phase, storyMark,
+          phaseLabel: scene.phase, storyMark, sessionTag: sessionId,
         });
         if (!result.reply) throw new Error('她一时没有开口，再试一次。');
         persistReceptionChat(sessionState, result.state, character);
@@ -1005,8 +1093,8 @@ function nowText(now, timezone) {
             kind: 'reply', guestText: message,
             guestId: args.turnId ?? randomUUID(), replyId: randomUUID(),
             at: nowDate.toISOString(), phaseLabel: scene.phase,
-            storyMark: (Array.isArray(args.reception.history)
-              ? args.reception.history : []).length,
+            storyMark: receptionStoryMark(args.reception),
+            sessionTag: sessionId,
           });
           if (!result.reply) {
             throw new Error('这句话没能递到她面前。点「再说一次」她会接着听，不必重打。');

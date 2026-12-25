@@ -100,6 +100,14 @@ export function openDb(dataDir) {
     `);
   }
 
+  // Migration: per-turn gzipped state snapshot, the fork point that
+  // replaces manual saves. Nullable: turns before this column have no
+  // snapshot and cannot be forked from.
+  const turnCols = db.prepare('PRAGMA table_info(turns)').all();
+  if (!turnCols.some((c) => c.name === 'state_gz')) {
+    db.exec('ALTER TABLE turns ADD COLUMN state_gz BLOB');
+  }
+
   // Startup recovery: any pending left in 'processing' belongs to a previous
   // process that died mid-act. Mark it interrupted/recoverable; the client may
   // retry the same clientTurnId + action without double-applying, because a

@@ -141,10 +141,10 @@
       "heroAlt": "安吉拉立于 Welcome Center 纯白大厅中央：白金色复古波浪盘发、无刘海、砖红色口红，白色高领无袖露背礼服，侧边白色台面上并排放着白帽与黑帽",
       "opening": "入境长廊的尽头，白色大厅安静得能听见自己的心跳。米白墙面上的灯带拉出柔和的光晕，她立于房间中央偏上——白金色的复古波浪盘发一丝不乱，额头完整地露着，蓝色眼睛，砖红色口红；白色高领礼服裹住脖颈，肩与锁骨裸露，面料贴身如第二层皮肤，转身时整片后背在侧光里一览无余。晚香玉的气息先于她的话抵达，温热，绵密，像贴着皮肤开的白花。\n\n「Welcome to Westworld.」她看着你，笑意恰到好处，多一分谄媚，少一分冷淡。「我是安吉拉。先别急着决定你要成为谁——告诉我，你希望这次行程把你带到多远？又有什么，是你不想被带去的地方？」",
       "openingChoices": [
-        "我想看看自己能变成什么样",
-        "你是真的吗？",
-        "先告诉我，这里到底是什么地方",
-        "（不说话，先看着她）"
+        "越远越好。带我去没人认识我的地方",
+        "我想试试当另一个人",
+        "别太远。我想先在镇上住下来，看看日子怎么过",
+        "你呢？你希望我去多远？"
       ],
       "fallbackChoices": [
         "先看着她，听她继续说",
@@ -158,7 +158,7 @@
       "waitingLine": "她正在回应你，像在决定多给你多少",
       "inputLabel": "对安吉拉说",
       "inputPlaceholder": "回应她——或者问她、拒绝她、沉默…",
-      "inputWaitingPlaceholder": "她正在看着你…",
+      "inputWaitingPlaceholder": "她在想…",
       "emptyInputError": "对安吉拉说点什么——回答她、追问她，或者拒绝她。",
       "turnError": "她的话卡在半途，接待中断了。你的话已经说出口，点「再说一次」她会接着听，不必重打。",
       "boardError": "转场门一时没有开启。你们的对话都还在，稍后再登车也可以。",
@@ -493,7 +493,7 @@
       "historyLabel": "交谈记录",
       "inputLabel": "对 {name} 说",
       "inputPlaceholder": "对她说点什么…",
-      "inputWaitingPlaceholder": "她在看着你…",
+      "inputWaitingPlaceholder": "她在想…",
       "sendLabel": "发送",
       "stopLabel": "让她停一下",
       "accent": "#a63a2e",
@@ -664,7 +664,7 @@
           "alt": "Teddy 的近景：黑牛仔帽，灰粗呢外套与马甲，深蓝眼睛，站在黄昏的甜水镇主街上",
           "openingFallback": "「你来了。」他看着你，帽檐下的目光很稳。「路还长，慢慢说，我听着。」",
           "inputPlaceholder": "对他说点什么…",
-          "inputWaitingPlaceholder": "他在看着你…",
+          "inputWaitingPlaceholder": "他在想…",
           "stopLabel": "让他停一下",
           "waitingLine": "他在想",
           "turnError": "这句话没能递到他面前。点「再说一次」他会接着听，不必重打。",

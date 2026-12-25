@@ -2,6 +2,8 @@ import { dueInterlocks } from './interlocks.js';
 import { SETTLEMENT_SCHEMA } from './schema.js';
 import { playerDilemmaAllowed } from './settlement.js';
 import { aliasesOf, locationMatches, roundInt } from './util.js';
+import { memoryVisibleTo, scheduleLine, tierCapLine, visibleArchive } from './tier.js';
+import { ledgerOf, wornOf, carriedOf } from './items.js';
 
 /** The 循环注册 section of an engine archive — the only engine-archive
  *  excerpt fed, and only for focal characters (registration + reset rules
@@ -60,11 +62,11 @@ export function buildPrompt(state, seed, playerAction) {
     '叙事的几条正向约定：',
     '- 角色按自己的档案行动：他们的欲望、恐惧、职责与底线决定他们说什么、做什么；玩家的话是世界内的言语，他们可以听从、忽略、误解或回敬。',
     '- 裁定是稀疏的：日常一幕只有一两位关键角色做出改变局面的决定，其余人可以沉默、作背景或不在场；叙事顺着决定自然展开，不点名轮转。',
-    '- 压力分布在所有角色身上：每个人都面对源于自身欲望、恐惧与职责的拉扯，并在叙事中做出自己的选择；玩家只在他自己的位置自然产生两难时才面对两难，观察、交谈、移动、等待、沉默始终是真实的可能。',
+    '- 压力分布在所有角色身上，并按各自的认知上限呈现：脚本档的拉扯落在工作与人情上，觉醒者才面对存在性的选择；玩家只在他自己的位置自然产生两难时才面对两难，观察、交谈、移动、等待、沉默始终是真实的可能。',
     '- 停链等待：当角色向玩家提问或把选择摆到玩家面前，叙事就停在那里，把话头留给玩家。界面层的 3 个建议选项与台词无关，台词自然收尾，选项另行给出。',
     '- 成人之间的欲望与亲密是这个世界主题的一部分，以文学化的感官、心理与关系张力真实呈现，写出人物的主动、迟疑与后果。',
     '- 文风：句子以肯定陈述推进，情绪落在动作、物件与停顿上；对白一人一腔，潜台词优先。界面选项每轮给 3 条形态不同的建议（观察、交谈、移动、等待、亲近、离开按情境取）。',
-    '- 服饰与随身是自由混搭的状态，身份只是默认模板；变化跟着剧情发生，并在结算里用 basis 逐字引用叙事原句。场景物品用原名，转移跟着剧情发生。承诺只在人物真正许诺时入账。',
+    '- 服饰与随身是自由混搭的状态，身份只是默认模板；装扮变化时在结算里给出此刻完整装扮清单整表替换（每件一个短语），并用 basis 逐字引用叙事原句。场景物品用原名，转移跟着剧情发生；已在某人身上/手里的物品归其随身，不再列入场景。承诺只在人物真正许诺时入账。',
     '- 自主性档位依次为脚本、漂移、觉醒、变质。人物在压力临界且防御彻底崩解的那一幕，可以在结算里申请升一档（tierUp），代码闸门裁决。',
     ...(state.phase === 'reception'
       ? [
@@ -89,15 +91,15 @@ export function buildPrompt(state, seed, playerAction) {
   lines.push(`present: ${(state.present ?? []).join(', ')}`);
   lines.push(
     `玩家：${state.player.name}${state.player.identity ? `（${state.player.identity}）` : ''}` +
-      `；着装：${state.player.outfit.join('、') || '未定'}` +
-      `；随身：${state.player.inventory.join('、') || '无'}` +
+      `；着装：${wornOf(state, state.player.name).join('、') || '未定'}` +
+      `；随身：${carriedOf(state, state.player.name).join('、') || '无'}` +
       `；钱 ${roundInt(state.player.money ?? 0)}，体力 ${roundInt(state.player.stamina ?? 100)}，声望 ${roundInt(state.player.reputation ?? 0)}`,
   );
   if (state.sceneTitle) lines.push(`场景：${state.sceneTitle}`);
 
   if (seed?.settingPublic) lines.push('', '【世界设定（公开层）】', seed.settingPublic);
   if (seed?.pack?.engineLaws) {
-    lines.push('', '【核心法则（引擎层，导演台账）】', seed.pack.engineLaws);
+    lines.push('', '【核心法则（引擎层，导演台账：叙事者知道，角色只知道自己认知上限以内的部分）】', seed.pack.engineLaws);
   }
   if (region?.publicArchive) {
     lines.push('', `【当前区域：${region.name}（公开档案）】`, region.publicArchive);
@@ -113,7 +115,7 @@ export function buildPrompt(state, seed, playerAction) {
     const c = state.characters[name];
     if (!seedChar && !c) continue;
     lines.push('', `【焦内角色：${name}${seedChar?.identity ? `（${seedChar.identity}）` : ''}】`);
-    if (seedChar?.publicArchive) lines.push(seedChar.publicArchive);
+    if (seedChar?.publicArchive) lines.push(visibleArchive(seedChar.publicArchive, c?.tier));
     if (c) {
       // Engine layer, necessary lines only.
       const reg = registrationExcerpt(seedChar?.engineArchive);
@@ -123,12 +125,14 @@ export function buildPrompt(state, seed, playerAction) {
           ? `状态行：档位 ${c.tier}，偏离 ${roundInt(c.deviation ?? 0)}，压力 ${c.pressure}，防御 ${c.defense}，`
           : '状态行：非循环角色，记忆完整跨循环，') +
           `对玩家好感 ${roundInt(c.affinity ?? 0)}${c.present ? '，在场' : '，不在场'}` +
-          `${c.outfit.length ? `；着装：${c.outfit.join('、')}` : ''}` +
-          `${c.items.length ? `；随身：${c.items.join('、')}` : ''}` +
           `${c.note ? `；对玩家的印象：${c.note}` : ''}` +
           `${c.dilemma ? `；自身拉扯：${c.dilemma}` : ''}` +
           `${c.condition ? `；状态：${c.condition}` : ''}`,
       );
+      const cap = tierCapLine(c.tier);
+      if (cap) lines.push(cap);
+      const sched = scheduleLine(seedChar?.engineArchive, state.timeOfDay);
+      if (sched && c.tier && c.tier !== '变质') lines.push(sched);
     }
   }
 
@@ -138,12 +142,12 @@ export function buildPrompt(state, seed, playerAction) {
     for (const p of openPromises) lines.push(`- ${p.from} 对 ${p.to}：${p.text}（${p.id}）`);
   }
 
-  const liveItems = (state.sceneItems ?? []).filter((i) => i.status !== 'gone');
+  const liveItems = ledgerOf(state).filter((i) => i.status !== 'gone');
   if (liveItems.length) {
-    lines.push('', '【场景物品账（原名不改）】');
+    lines.push('', '【物品账（唯一账本，原名不改）】');
     for (const i of liveItems) {
       lines.push(
-        `- ${i.name}（${i.id}）：${i.holder ? `在 ${i.holder} 手中` : `在 ${i.location ?? ''}${i.spot ? `·${i.spot}` : ''}`}`,
+        `- ${i.name}（${i.id}）：${i.holder ? `${i.worn ? '穿在' : '在'} ${i.holder} 身上` : `留在 ${i.location ?? ''}${i.spot ? `·${i.spot}` : ''}`}`,
       );
     }
   }
@@ -162,12 +166,14 @@ export function buildPrompt(state, seed, playerAction) {
   if (conflicts.length) {
     lines.push('', '【冲突（引擎层台账）】');
     for (const c of conflicts) {
+      const awakeInvolved = (c.involved ?? []).some((n) =>
+        ['觉醒', '变质'].includes(state.characters?.[n]?.tier));
       const detail =
-        ledgerDetail || (c.involved ?? []).some((n) => focal.has(n));
+        awakeInvolved && (ledgerDetail || (c.involved ?? []).some((n) => focal.has(n)));
       lines.push(
         detail && c.detail
           ? `- ${c.code ? `${c.code} ` : ''}《${c.title}》${c.heat ? `烈度${roundInt(c.heat)}` : ''}：${c.detail}`
-          : `- 《${c.title}》`,
+          : `- ${c.code ? `${c.code} ` : ''}《${c.title}》`,
       );
     }
   }
@@ -181,7 +187,14 @@ export function buildPrompt(state, seed, playerAction) {
     }
   }
 
-  const recentMemories = (state.memories ?? []).slice(-10);
+  const recentMemories = (state.memories ?? [])
+    .filter((m) => {
+      const names = Array.isArray(m.characters) && m.characters.length
+        ? m.characters : [...focal];
+      return names.some((n) =>
+        memoryVisibleTo(m, state.characters?.[n]?.tier, state.day));
+    })
+    .slice(-10);
   if (recentMemories.length) {
     lines.push('', '【共同记忆（近）】');
     for (const m of recentMemories) lines.push(`- 第${m.turn}幕：${m.text}`);

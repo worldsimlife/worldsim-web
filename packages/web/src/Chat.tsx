@@ -134,6 +134,10 @@ export interface ReceptionChatTarget {
     desireResolved: boolean;
   };
   history: { role: "angela" | "guest"; text: string }[];
+  /** 接待对话的完整条数。history 是截断后喂提示词的尾巴，条数封顶；
+   *  开场水位要用完整条数，否则对话超过截断上限后水位再也涨不动，
+   *  接待推进了她也不会重新开口。 */
+  dialogueLength: number;
   impression: string;
   legacyAngela?: {
     affinity: number;
@@ -179,6 +183,23 @@ export function ChatView({
   };
   const chat = chatUiFor(ui.chat as ChatUi, character ?? (ui.chat as ChatUi).character);
   const titleColor = useTitleColor(packAssetUrl(packId, chat.expressions.neutral));
+  // 深色近景（Clementine/Maeve 的酒馆暗光）前，暖白玻璃会变成
+  // 一块灰雾、深字压在亮皮肤上读不清；这类图改用深色玻璃配奶油字，
+  // 浅色图（Angela 白厅、Dolores 门廊）保持原样。按 backdrop 首色
+  // 亮度判定，新角色素材自动生效。
+  const darkGlass = (() => {
+    const hex = /#([0-9a-f]{6})/i.exec(chat.backdrop ?? "")?.[1];
+    if (!hex) return false;
+    const n = parseInt(hex, 16);
+    return relativeLuminance(n >> 16 & 255, n >> 8 & 255, n & 255) < 0.06;
+  })();
+  const glassBg = darkGlass
+    ? "linear-gradient(155deg, rgba(26,16,11,0.58), rgba(26,16,11,0.44))"
+    : "linear-gradient(155deg, rgba(255,255,255,0.42), rgba(252,246,236,0.30))";
+  const glassFilter = darkGlass
+    ? "blur(9px) saturate(1.05) brightness(0.92)"
+    : "blur(9px) saturate(1.08) brightness(1.12)";
+  const glassText = darkGlass ? "#f7ecd9" : "#453a2e";
   const queryClient = useQueryClient();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [scene, setScene] = useState({
@@ -188,6 +209,13 @@ export function ChatView({
   const [emotion, setEmotion] = useState<Emotion>("neutral");
   const [lines, setLines] = useState<string[]>([]);
   const [mood, setMood] = useState<"idle" | "waiting" | "speaking">("waiting");
+  // 等待时输入框占位字的省略号逐个呼吸，不另加提示元素。
+  const [waitDots, setWaitDots] = useState(3);
+  useEffect(() => {
+    if (mood !== "waiting") return;
+    const id = setInterval(() => setWaitDots((d) => (d % 3) + 1), 450);
+    return () => clearInterval(id);
+  }, [mood]);
   const [text, setText] = useState("");
   // 已送出、她还没开口时，你的话先浮在输入框上方（砖红气泡，
   // 与独立聊天空间同一形态）；回复一开始就退场。
@@ -199,6 +227,7 @@ export function ChatView({
   const currentSegmentsRef = useRef<Segment[]>([]);
   const restTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const openedRef = useRef(false);
+  const historyRef = useRef<HTMLDivElement>(null);
   const bubbleRef = useRef<HTMLDivElement>(null);
 
   const begin = () => {
@@ -314,6 +343,13 @@ export function ChatView({
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 交谈记录打开时默认停在最下面，先看到最近的记录。
+  useEffect(() => {
+    if (!historyOpen) return;
+    const el = historyRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [historyOpen, messages.length]);
 
   // 气泡内平滑滚到最新一句。
   useEffect(() => {
@@ -482,21 +518,21 @@ export function ChatView({
               // 文字靠玻璃底衬可读，不靠把底压实。brightness 抬一档
               // 是因为这里底是剧情场景（夜里偏暗），独立聊天空间的
               // 白厅不需要。
-              background: "linear-gradient(155deg, rgba(255,255,255,0.42), rgba(252,246,236,0.30))",
-              border: "1px solid rgba(255,255,255,0.75)",
-              backdropFilter: "blur(9px) saturate(1.08) brightness(1.12)",
-              WebkitBackdropFilter: "blur(9px) saturate(1.08) brightness(1.12)",
+              background: glassBg,
+              border: darkGlass ? "1px solid rgba(255,240,220,0.32)" : "1px solid rgba(255,255,255,0.75)",
+              backdropFilter: glassFilter,
+              WebkitBackdropFilter: glassFilter,
               boxShadow: "0 10px 30px rgba(96,76,52,0.10), inset 0 1px 0 rgba(255,255,255,0.7)",
             }}
           >
             {mood === "waiting" ? (
-              <span role="status" aria-label={chat.waitingLine} className="font-serif text-[17px] text-[#a08a6c]">
+              <span role="status" aria-label={chat.waitingLine} className="font-serif text-[17px]" style={{ color: darkGlass ? "#d8c3a5" : "#a08a6c" }}>
                 <span className="pulse-dot">·</span>
                 <span className="pulse-dot" style={{ animationDelay: "0.2s" }}>·</span>
                 <span className="pulse-dot" style={{ animationDelay: "0.4s" }}>·</span>
               </span>
             ) : (
-              <p className="font-serif text-[17px] leading-[1.85] text-[#453a2e]">
+              <p className="font-serif text-[17px] leading-[1.85]" style={{ color: glassText }}>
                 {lines.map((line, i) => (
                   <span
                     key={i}
@@ -536,9 +572,9 @@ export function ChatView({
               onSubmit={onSubmit}
               className="flex items-center gap-1 rounded-full border border-white/60 p-[5px] shadow-[0_10px_30px_rgba(96,76,52,0.16),inset_0_1px_0_rgba(255,255,255,0.65)] transition-[border-color,box-shadow] duration-200 focus-within:border-[#b08d57] focus-within:shadow-[0_10px_30px_rgba(96,76,52,0.16),inset_0_1px_0_rgba(255,255,255,0.65),0_0_0_3px_rgba(176,141,87,0.22)]"
               style={{
-                background: "linear-gradient(155deg, rgba(255,255,255,0.44), rgba(252,246,236,0.30))",
-                backdropFilter: "blur(10px) saturate(1.1) brightness(1.12)",
-                WebkitBackdropFilter: "blur(10px) saturate(1.1) brightness(1.12)",
+                background: glassBg,
+                backdropFilter: glassFilter,
+                WebkitBackdropFilter: glassFilter,
               }}
             >
               <label htmlFor="chat-input" className="sr-only">
@@ -553,10 +589,12 @@ export function ChatView({
                   // 输入法选词的回车不发送。
                   if (e.key === "Enter" && e.nativeEvent.isComposing) e.preventDefault();
                 }}
-                placeholder={mood === "waiting" ? chat.inputWaitingPlaceholder : chat.inputPlaceholder}
+                placeholder={mood === "waiting"
+                  ? `${(chat.inputWaitingPlaceholder ?? "").replace(/[…\.]+$/, "")}${".".repeat(waitDots)}`
+                  : chat.inputPlaceholder}
                 enterKeyHint="send"
                 autoComplete="off"
-                className="h-11 min-w-0 flex-1 rounded-full border-0! bg-transparent! pr-2 pl-4 text-base text-[#453a2e] shadow-none! outline-none! placeholder:text-[#8a7554] focus:border-0! focus:shadow-none! focus:outline-none! focus-visible:outline-none!"
+                className={`h-11 min-w-0 flex-1 rounded-full border-0! bg-transparent! pr-2 pl-4 text-base shadow-none! outline-none! focus:border-0! focus:shadow-none! focus:outline-none! focus-visible:outline-none! ${darkGlass ? "text-[#f7ecd9] placeholder:text-[#cdb693]" : "text-[#453a2e] placeholder:text-[#8a7554]"}`}
               />
               {canStop ? (
                 <button
@@ -615,7 +653,7 @@ export function ChatView({
                 关闭
               </button>
             </div>
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pb-safe">
+            <div ref={historyRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto pb-safe">
               {messages.length === 0 && (
                 <p className="py-8 text-center font-serif text-sm text-[#8a7554]">
                   还没有交谈记录。

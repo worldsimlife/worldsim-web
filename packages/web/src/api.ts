@@ -51,6 +51,7 @@ export const api = {
   getEarlierTurns: (args: object) => call("getEarlierTurns", args),
   getChronicleTurns: (args: object) => call("getChronicleTurns", args),
   saveGame: (args: object) => call("saveGame", args),
+  forkJourney: (args: object) => call("forkJourney", args),
   deleteJourney: (args: object) => call("deleteJourney", args),
   receptionTurn: (args: object) => call("receptionTurn", args),
   startJourney: (args: object) => call("startJourney", args),

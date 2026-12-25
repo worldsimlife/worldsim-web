@@ -3,6 +3,7 @@ import {
   normalizeTier, normalizePressure, normalizeDefense,
 } from './constants.js';
 import { dueInterlocks } from './interlocks.js';
+import { migrateLedger, syncDerived, setOutfit, addCarried, removeCarried } from './items.js';
 import {
   isPlainObject, clamp, roundInt, asStringArray, basisInNarration, isNearDuplicate,
   canonicalName, aliasesOf, departedIn,
@@ -49,6 +50,7 @@ export function applySettlement(state, settlement, ctx = {}) {
   }
 
   const next = structuredClone(state);
+  migrateLedger(next);
   const narration = settlement.narration;
   const seed = ctx.seed ?? null;
   const knownNames = Object.keys(next.characters);
@@ -152,12 +154,22 @@ export function applySettlement(state, settlement, ctx = {}) {
     //剧情依据 quoted from this turn's narration.
     const outfitAdd = asStringArray(update.outfitAdd);
     const outfitRemove = asStringArray(update.outfitRemove);
+    const outfitFull = Array.isArray(update.outfit) ? asStringArray(update.outfit) : null;
     const itemsAdd = asStringArray(update.itemsAdd);
     const itemsRemove = asStringArray(update.itemsRemove);
-    if (outfitAdd.length || outfitRemove.length || itemsAdd.length || itemsRemove.length) {
+    if (outfitFull || outfitAdd.length || outfitRemove.length || itemsAdd.length || itemsRemove.length) {
       if (basisInNarration(update.basis, narration)) {
-        c.outfit = mixList(c.outfit, outfitAdd, outfitRemove);
-        c.items = mixList(c.items, itemsAdd, itemsRemove);
+        if (outfitFull) setOutfit(next, update.name, outfitFull);
+        else {
+          addCarried(next, update.name, outfitAdd);
+          for (const n of outfitAdd) {
+            const it = next.sceneItems.find((i) => i.name === n && i.holder === update.name);
+            if (it) it.worn = true;
+          }
+          removeCarried(next, update.name, outfitRemove);
+        }
+        addCarried(next, update.name, itemsAdd);
+        removeCarried(next, update.name, itemsRemove);
         applied.push(`character:${update.name}.outfit/items`);
       } else {
         reject(
@@ -206,12 +218,22 @@ export function applySettlement(state, settlement, ctx = {}) {
 
     const outfitAdd = asStringArray(u.outfitAdd);
     const outfitRemove = asStringArray(u.outfitRemove);
+    const outfitFull = Array.isArray(u.outfit) ? asStringArray(u.outfit) : null;
     const invAdd = asStringArray(u.inventoryAdd);
     const invRemove = asStringArray(u.inventoryRemove);
-    if (outfitAdd.length || outfitRemove.length || invAdd.length || invRemove.length) {
+    if (outfitFull || outfitAdd.length || outfitRemove.length || invAdd.length || invRemove.length) {
       if (basisInNarration(u.basis, narration)) {
-        p.outfit = mixList(p.outfit, outfitAdd, outfitRemove);
-        p.inventory = mixList(p.inventory, invAdd, invRemove);
+        if (outfitFull) setOutfit(next, p.name, outfitFull);
+        else {
+          addCarried(next, p.name, outfitAdd);
+          for (const n of outfitAdd) {
+            const it = next.sceneItems.find((i) => i.name === n && i.holder === p.name);
+            if (it) it.worn = true;
+          }
+          removeCarried(next, p.name, outfitRemove);
+        }
+        addCarried(next, p.name, invAdd);
+        removeCarried(next, p.name, invRemove);
         applied.push('player.outfit/inventory');
       } else {
         reject('player.outfit/inventory', '服饰/随身变化缺少能在 narration 中找到的 basis 引文，拒绝落账');
@@ -283,12 +305,32 @@ export function applySettlement(state, settlement, ctx = {}) {
   }
 
   // --- conflict lines (visible layer, keyed by title) ---------------------------
+  // The prompt renders ledger lines decorated (code + 《title》); the
+  // model echoes that decoration back as the title. Normalize before
+  // keying or every echo mints a duplicate line.
+  const normTitle = (t) => String(t ?? '')
+    .replace(/^\s*[A-Za-z]{1,4}-\d+\s*/, '')
+    .replace(/[《》〈〉\s]/g, '');
+  if (Array.isArray(next.conflicts)) {
+    const merged = [];
+    for (const c of next.conflicts) {
+      const key = normTitle(c.title);
+      const hit = merged.find((m) => normTitle(m.title) === key);
+      if (!hit) { merged.push(c); continue; }
+      if (!hit.gist && c.gist) hit.gist = c.gist;
+      if (!hit.detail && c.detail) hit.detail = c.detail;
+      if (c.heat != null) hit.heat = c.heat;
+      hit.involved = [...new Set([...(hit.involved ?? []), ...(c.involved ?? [])])];
+      hit.lastTurn = Math.max(hit.lastTurn ?? 0, c.lastTurn ?? 0);
+    }
+    next.conflicts = merged;
+  }
   if (Array.isArray(settlement.conflictUpdates)) {
     if (!Array.isArray(next.conflicts)) next.conflicts = [];
     for (const update of settlement.conflictUpdates) {
       if (!isPlainObject(update) || typeof update.title !== 'string' || !update.title.trim()) continue;
-      const title = update.title.trim();
-      let line = next.conflicts.find((c) => c.title === title);
+      const title = update.title.trim().replace(/^\s*[A-Za-z]{1,4}-\d+\s*/, '').replace(/^[《〈\s]+|[》〉\s]+$/g, '');
+      let line = next.conflicts.find((c) => normTitle(c.title) === normTitle(title));
       if (!line) {
         line = { title, gist: '', involved: [], lastTurn: next.turn };
         next.conflicts.push(line);
@@ -352,6 +394,7 @@ export function applySettlement(state, settlement, ctx = {}) {
   if (typeof settlement.memoryNote === 'string' && settlement.memoryNote.trim()) {
     next.memories.push({
       turn: next.turn,
+      day: next.day,
       text: settlement.memoryNote.trim(),
       characters: Object.keys(next.characters).filter((n) => next.characters[n].present),
     });
@@ -399,6 +442,7 @@ export function applySettlement(state, settlement, ctx = {}) {
   ].slice(-3);
   for (const name of next.present) next.characters[name].lastSeenTurn = next.turn;
 
+  syncDerived(next);
   return { state: next, applied, rejected };
 }
 
@@ -437,6 +481,7 @@ function applySceneItemUpdate(next, update, narration, applied, reject) {
       holder: update.holder ?? null,
       location: update.holder ? null : (update.location ?? next.location),
       spot: update.spot ?? null,
+      worn: !!update.worn,
       status: update.status ?? 'present',
     });
     return applied.push(`sceneItem:add:${id}`);
@@ -509,5 +554,6 @@ function applySceneItemUpdate(next, update, narration, applied, reject) {
   item.location = newLocation;
   item.spot = newSpot;
   if (typeof update.status === 'string' && update.status.trim()) item.status = update.status;
+  if (typeof update.worn === 'boolean') item.worn = update.worn && !!item.holder;
   return applied.push(`sceneItem:${update.action}:${item.id}`);
 }

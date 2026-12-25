@@ -58,11 +58,13 @@ export function Chronicle({
   active,
   scrollRef,
   savedScrollRef,
+  onFork,
 }: {
   turns: Turn[];
   memories: string[];
   people: string[];
   active: boolean;
+  onFork?: (turn: Turn) => void;
   scrollRef: RefObject<HTMLDivElement | null>;
   savedScrollRef: RefObject<number | null>;
 }) {
@@ -630,6 +632,17 @@ export function Chronicle({
                                         className="py-1 text-[var(--dim)] transition-colors hover:text-[var(--accent)]"
                                       >
                                         ← 上一幕
+                                      </button>
+                                    ) : (
+                                      <span />
+                                    )}
+                                    {onFork && (turn as { hasSnapshot?: boolean }).hasSnapshot && globalIndex < turns.length - 1 ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => onFork(turn)}
+                                        className="rounded-full border border-[var(--accent)] px-4 py-1.5 font-bold text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--on-accent)]"
+                                      >
+                                        从这里分叉
                                       </button>
                                     ) : (
                                       <span />

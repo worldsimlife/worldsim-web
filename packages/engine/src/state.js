@@ -143,6 +143,11 @@ export function advanceDay(state, opts = {}) {
     if (tier === '脚本') {
       c.pressure = '平稳';
       c.defense = '完好';
+      // Wakes to a normal day: yesterday's existential pull and
+      // impression of the guest do not carry over (ledgers keep the
+      // record; feeding is gated separately in tier.js).
+      c.dilemma = '';
+      c.note = '';
     } else if (tier === '漂移') {
       // Residue stays mild: pressure caps at 轻微， defense at 动摇.
       if (pIdx > PRESSURE_LEVELS.indexOf('轻微')) c.pressure = '轻微';

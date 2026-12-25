@@ -671,6 +671,7 @@ export function ReceptionView({
               role: m.role,
               text: m.text.slice(0, 1500),
             })),
+            dialogueLength: messages.length,
             impression: session.impression,
             legacyAngela: session.sessionId ? undefined : session.legacyAngela,
           }}

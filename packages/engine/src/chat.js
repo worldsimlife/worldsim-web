@@ -12,6 +12,8 @@
 // assets, never real-time image generation.
 
 import { clamp, roundInt, isNearDuplicate, canonicalName } from './util.js';
+import { memoryVisibleTo, scheduleLine, tierCapLine, visibleArchive } from './tier.js';
+import { wornOf, carriedOf } from './items.js';
 
 export const CHAT_EMOTIONS = [
   'neutral', 'happy', 'laugh', 'shy', 'surprised',
@@ -104,9 +106,11 @@ const OPENING_GAP_MS = 30 * 60_000;
 
 /**
  * The story watermark at the last chat: the journey turn (or, during
- * reception, the reception dialogue length) the record was last written
- * at. Records from before the watermark existed fall back to the last
- * message's turn stamp, so old histories keep working untouched.
+ * reception, the full reception dialogue length — never the length of
+ * a capped history tail, which saturates and stops rising) the record
+ * was last written at. Records from before the watermark existed fall
+ * back to the last message's turn stamp, so old histories keep
+ * working untouched.
  */
 export function chatStoryMark(rec) {
   if (Number.isFinite(rec?.storyMark)) return rec.storyMark;
@@ -127,6 +131,10 @@ export function chatStoryMark(rec) {
 export function chatOpeningDue(state, characterName, context, now) {
   const rec = chatRecord(state, characterName);
   if (rec.messages.length === 0) return true;
+  // A new reception session restarts the dialogue count, so the old
+  // watermark can never be overtaken; a changed session tag is itself
+  // a fresh opening.
+  if (context.sessionTag && rec.sessionTag !== context.sessionTag) return true;
   const mark = chatStoryMark(rec);
   if (Number.isFinite(context.storyMark) && mark !== null
       && context.storyMark > mark) return true;
@@ -271,7 +279,7 @@ export function buildChatPrompt(state, seed, input) {
   }
 
   if (seedChar?.publicArchive) {
-    lines.push('', `【${characterName} 的公开档案】`, seedChar.publicArchive);
+    lines.push('', `【${characterName} 的公开档案】`, visibleArchive(seedChar.publicArchive, c.tier));
   }
   if (seed?.settingPublic) lines.push('', '【世界公开设定】', seed.settingPublic);
 
@@ -281,8 +289,8 @@ export function buildChatPrompt(state, seed, input) {
       ? `状态行（引擎层）：档位 ${c.tier}，偏离 ${roundInt(c.deviation ?? 0)}，压力 ${c.pressure}，防御 ${c.defense}，`
       : '状态行（引擎层）：非循环角色，记忆完整跨循环，') +
       `对玩家好感 ${roundInt(c.affinity ?? 0)}` +
-      `${c.outfit?.length ? `；此刻穿着：${c.outfit.join('、')}` : ''}` +
-      `${c.items?.length ? `；随身：${c.items.join('、')}` : ''}` +
+      `${wornOf(state, characterName).length ? `；此刻穿着：${wornOf(state, characterName).join('、')}` : ''}` +
+      `${carriedOf(state, characterName).length ? `；随身：${carriedOf(state, characterName).join('、')}` : ''}` +
       `${c.note ? `；对玩家的印象：${c.note}` : ''}` +
       `${c.dilemma ? `；自身拉扯：${c.dilemma}` : ''}` +
       `${c.condition ? `；状态：${c.condition}` : ''}`,
@@ -298,26 +306,34 @@ export function buildChatPrompt(state, seed, input) {
 
   // Only memories she shares: another character's moments with him are
   // not hers to know, present or not.
-  const memories = sharedMemories.slice(-24);
+  const memories = sharedMemories.filter((m) => memoryVisibleTo(m, c.tier, state.day)).slice(-24);
   if (memories.length) {
     lines.push('', '【共同记忆】');
     for (const m of memories) lines.push(`- ${m.text}`);
   }
 
+  // Channel filtering by tier, same rule as archive and memories:
+  // third-person narration is the narrator's rendering, not her
+  // memory. Scripted tiers get scene and the player's own words;
+  // drift gets a fragment; awakened and non-looping get it whole.
   const recent = present ? (state.recentTurns ?? []).slice(-2) : [];
   if (recent.length) {
     lines.push('', '【最近剧情】');
     recent.forEach((t, i) => {
-      const cap = i === recent.length - 1 ? 600 : 300;
+      const full = i === recent.length - 1 ? 600 : 300;
+      const cap = !c.tier || c.tier === '觉醒' || c.tier === '变质'
+        ? full : c.tier === '漂移' ? Math.floor(full / 2) : 0;
       lines.push(
         `【第${t.day}天·${t.timeOfDay}·${t.location}《${t.sceneTitle ?? ''}》】` +
           (t.playerAction ? `\n玩家行动：${t.playerAction}` : '') +
-          `\n${String(t.narration ?? '').slice(0, cap)}`,
+          (cap ? `\n${String(t.narration ?? '').slice(0, cap)}` : ''),
       );
     });
   }
 
-  const history = rec.messages.slice(-16);
+  const history = rec.messages
+    .filter((m) => c.tier !== '脚本' || m.day === state.day)
+    .slice(-16);
   if (history.length) {
     lines.push('', '【你们之前的交谈】');
     for (const m of history) {
@@ -326,6 +342,10 @@ export function buildChatPrompt(state, seed, input) {
       );
     }
   }
+  const capLine = tierCapLine(c.tier);
+  if (capLine) lines.push('', capLine);
+  const sched = scheduleLine(seedChar?.engineArchive, state.timeOfDay);
+  if (sched && c.tier && c.tier !== '变质') lines.push(sched);
   if (opening) {
     const previous = rec.messages
       .filter((m) => m.kind === 'opening')
@@ -472,7 +492,7 @@ export function applyChatSettlement(state, characterName, settlement, meta = {})
     else if (throttled) reject('memoryNote', '本幕已有一条交谈记忆，节流');
     else {
       next.memories.push({
-        turn: next.turn ?? 0, text, characters: [characterName], source: 'chat',
+        turn: next.turn ?? 0, day: next.day, text, characters: [characterName], source: 'chat',
       });
       applied.push('memoryNote');
     }
@@ -508,6 +528,7 @@ export function applyChatSettlement(state, characterName, settlement, meta = {})
   rec.messages = rec.messages.slice(-MAX_CHAT_MESSAGES);
   rec.lastChatAt = at;
   rec.storyMark = Number.isFinite(meta.storyMark) ? meta.storyMark : (next.turn ?? 0);
+  if (meta.sessionTag) rec.sessionTag = meta.sessionTag;
   next.chat[characterName] = rec;
   applied.push('chat');
 

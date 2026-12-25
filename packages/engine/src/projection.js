@@ -1,4 +1,5 @@
 import { roundInt } from './util.js';
+import { ledgerOf } from './items.js';
 
 function attitudeLabel(affinity) {
   if (affinity <= -50) return '敌视';
@@ -22,6 +23,11 @@ export function projectVisibleState(state, seed) {
     .filter((p) => p.status === 'open')
     .map((p) => ({ ...p }));
 
+  const ledger = ledgerOf(state).filter((i) => i.status !== 'gone');
+  const pick = (holder, worn) => ledger
+    .filter((i) => i.holder === holder && !!i.worn === worn)
+    .map((i) => i.name);
+
   const characters = Object.entries(state.characters ?? {}).map(([name, c]) => ({
     name,
     identity: seedCharacters.get(name)?.identity ?? '',
@@ -36,8 +42,8 @@ export function projectVisibleState(state, seed) {
     note: c.note ?? '',
     dilemma: c.dilemma ?? '',
     condition: c.condition ?? '',
-    outfit: [...(c.outfit ?? [])],
-    items: [...(c.items ?? [])],
+    outfit: pick(name, true),
+    items: pick(name, false),
     promises: openPromises.filter((p) => p.from === name || p.to === name),
     memories: (state.memories ?? [])
       .filter((m) => (m.characters ?? []).includes(name))
@@ -58,8 +64,8 @@ export function projectVisibleState(state, seed) {
     player: {
       name: state.player.name,
       identity: state.player.identity,
-      outfit: [...(state.player.outfit ?? [])],
-      inventory: [...(state.player.inventory ?? [])],
+      outfit: pick(state.player.name, true),
+      inventory: pick(state.player.name, false),
       money: roundInt(state.player.money ?? 0),
       stamina: roundInt(state.player.stamina ?? 100),
       reputation: roundInt(state.player.reputation ?? 0),
@@ -67,15 +73,16 @@ export function projectVisibleState(state, seed) {
     present: [...(state.present ?? [])],
     characters,
     promises: openPromises,
-    sceneItems: (state.sceneItems ?? [])
-      .filter((i) => i.status !== 'gone')
-      .map((i) => ({ ...i })),
-    conflicts: (state.conflicts ?? []).map((c) => ({
-      title: c.title,
-      gist: c.gist ?? '',
-      involved: [...(c.involved ?? [])],
-      lastTurn: c.lastTurn ?? 0,
-    })),
+    sceneItems: ledger.filter((i) => !i.holder).map((i) => ({ ...i })),
+    conflicts: [...new Map([...(state.conflicts ?? [])].reverse().map((c) => [
+      String(c.title ?? '').replace(/^\s*[A-Za-z]{1,4}-\d+\s*/, '').replace(/[《》〈〉\s]/g, ''),
+      {
+        title: String(c.title ?? '').replace(/^\s*[A-Za-z]{1,4}-\d+\s*/, '').replace(/^[《〈\s]+|[》〉\s]+$/g, ''),
+        gist: c.gist ?? '',
+        involved: [...(c.involved ?? [])],
+        lastTurn: c.lastTurn ?? 0,
+      },
+     ])).values()].reverse(),
     memories: (state.memories ?? []).slice(-20).map((m) => ({
       turn: m.turn,
       text: m.text,

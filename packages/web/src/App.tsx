@@ -149,7 +149,7 @@ export function App() {
         />
       )}
       {view.kind === "play" && (
-        <PlayView ui={ui} packId={packId} journeyId={view.journeyId} onExit={() => setView({ kind: "home" })} />
+        <PlayView ui={ui} packId={packId} journeyId={view.journeyId} onExit={() => setView({ kind: "home" })} onForked={(id) => setView({ kind: "play", journeyId: id })} />
       )}
     </div>
   );
@@ -312,7 +312,7 @@ function HomeView({ ui, packId, onStart, onPlay }: { ui: PackUi; packId: string;
           {hasArchive && (
             <button
               type="button"
-              aria-label="查看旅程与存档"
+              aria-label="查看旅程"
               onClick={() => archiveRef.current?.scrollIntoView({ behavior: "smooth" })}
               className="absolute bottom-5 right-5 flex h-10 w-10 items-center justify-center rounded-full border border-[var(--th-line)]/40 text-[var(--th-muted)] transition-colors hover:border-[var(--th-line)] sm:right-8"
             >
@@ -322,7 +322,7 @@ function HomeView({ ui, packId, onStart, onPlay }: { ui: PackUi; packId: string;
         </div>
       </section>
 
-      {/* 门槛之下：旅程与存档 */}
+      {/* 门槛之下：旅程 */}
       <section ref={archiveRef} className="mx-auto w-full max-w-3xl px-5 sm:px-8">
         {notice && (
           <p role="status" className="mt-8 text-sm text-[var(--blood)]">
@@ -354,26 +354,6 @@ function HomeView({ ui, packId, onStart, onPlay }: { ui: PackUi; packId: string;
                     第{j.day}天 · {j.phase} · {j.location}《{j.sceneTitle}》
                   </p>
                 </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {saves.length > 0 && (
-          <div className="pt-12">
-            <h2 className="text-xs tracking-[0.4em] text-[var(--dim)]">存档</h2>
-            <div className="mt-2 divide-y divide-[var(--border)]">
-              {saves.map((s) => (
-                <SaveRow
-                  key={s.id}
-                  save={s}
-                  loading={loadSave.isPending}
-                  confirming={confirmDeleteSave === s.id}
-                  onLoad={() => loadSave.mutate(s.id)}
-                  onAskDelete={() => setConfirmDeleteSave(s.id)}
-                  onCancelDelete={() => setConfirmDeleteSave(null)}
-                  onConfirmDelete={() => deleteSave.mutate(s.id)}
-                />
               ))}
             </div>
           </div>
@@ -503,7 +483,7 @@ const TurnArticle = memo(function TurnArticle({
   );
 });
 
-function PlayView({ ui, packId, journeyId, onExit }: { ui: PackUi; packId: string; journeyId: string; onExit: () => void }) {
+function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; packId: string; journeyId: string; onExit: () => void; onForked: (id: string) => void }) {
   const queryClient = useQueryClient();
   const detail = useQuery({
     queryKey: ["journey", journeyId],
@@ -1081,6 +1061,7 @@ function PlayView({ ui, packId, journeyId, onExit }: { ui: PackUi; packId: strin
             setWorldOpen(false);
             setChatTarget(name);
           }}
+          onForked={onForked}
         />
       )}
       {chatTarget && ui.chat && (
@@ -1104,7 +1085,6 @@ const WORLD_TABS: [WorldTab, string][] = [
   ["relationships", "关系"],
   ["conflicts", "冲突"],
   ["chronicle", "编年史"],
-  ["saves", "存档"],
   ["journey", "旅程"],
 ];
 
@@ -1115,6 +1095,7 @@ function WorldDrawer({
   onClose,
   onExit,
   onChat,
+  onForked,
 }: {
   ui: PackUi;
   journey: Journey;
@@ -1122,6 +1103,7 @@ function WorldDrawer({
   onClose: () => void;
   onExit: () => void;
   onChat: (name: string) => void;
+  onForked: (id: string) => void;
 }) {
   const queryClient = useQueryClient();
   const { state } = detail;
@@ -1139,6 +1121,16 @@ function WorldDrawer({
     `第${journey.day}天 · ${journey.location}《${journey.sceneTitle}》`,
   );
   const [notice, setNotice] = useState("");
+  const [confirmFork, setConfirmFork] = useState<number | null>(null);
+  const fork = useMutation({
+    mutationFn: (turnNo: number) => api.forkJourney({ journeyId: journey.id, turnNo }),
+    onSuccess: (data) => {
+      setConfirmFork(null);
+      onClose();
+      onForked((data as { journey: { id: string } }).journey.id);
+    },
+    onError: (e) => setNotice(e instanceof Error ? e.message : "分叉失败，请重试。"),
+  });
   const [confirmReset, setConfirmReset] = useState(false);
   // 关系/冲突列表保持克制，点开哪项看哪项的具体内容。
   const [openRel, setOpenRel] = useState<string | null>(null);
@@ -1182,7 +1174,7 @@ function WorldDrawer({
       onClose();
       onExit();
     },
-    onError: (e) => setNotice(e instanceof Error ? e.message : "重置失败，请重试。"),
+    onError: (e) => setNotice(e instanceof Error ? e.message : "删除失败，请重试。"),
   });
 
   return (
@@ -1228,6 +1220,27 @@ function WorldDrawer({
           <p role="status" className="mt-4 shrink-0 text-sm text-[var(--accent)]">
             {notice}
           </p>
+        )}
+
+        {confirmFork !== null && (
+          <div className="mt-4 flex shrink-0 flex-wrap items-center gap-3 rounded-[var(--radius)] border border-[var(--border)] px-4 py-3">
+            <p className="font-serif text-sm">从第{confirmFork + 1}幕分叉出一条新旅程？原旅程保留不动。</p>
+            <button
+              type="button"
+              disabled={fork.isPending}
+              onClick={() => fork.mutate(confirmFork)}
+              className="rounded-full bg-[var(--accent)] px-4 py-1.5 text-sm text-white disabled:opacity-50"
+            >
+              {fork.isPending ? "分叉中…" : "分叉"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmFork(null)}
+              className="py-1.5 text-sm text-[var(--dim)]"
+            >
+              算了
+            </button>
+          </div>
         )}
 
         <div ref={drawerScrollRef} className="min-h-0 flex-1 overflow-y-auto pb-safe">
@@ -1508,6 +1521,7 @@ function WorldDrawer({
             active={tab === "chronicle"}
             scrollRef={drawerScrollRef}
               savedScrollRef={chronicleScrollRef}
+              onFork={(turn) => setConfirmFork(turn.idx)}
             />
           )}
         </div>
@@ -1661,7 +1675,7 @@ function WorldDrawer({
             {confirmReset ? (
               <div className="mt-4 rounded-[var(--radius)] bg-[var(--surface)] px-5 py-4">
                 <p className="text-sm leading-relaxed text-[var(--blood)]">
-                  重置将删除这段旅程与全部编年史，接待员们会忘掉你。存档不受影响。确定吗？
+                  删除这段旅程与全部编年史，他们会忘掉你。其他旅程不受影响。确定吗？
                 </p>
                 <div className="mt-3 flex gap-5">
                   <button
@@ -1670,7 +1684,7 @@ function WorldDrawer({
                     disabled={deleteJourney.isPending}
                     className="font-serif text-sm font-bold text-[var(--blood)] underline underline-offset-4 disabled:opacity-60"
                   >
-                    确定重置
+                    确定删除
                   </button>
                   <button
                     type="button"
@@ -1687,7 +1701,7 @@ function WorldDrawer({
                 onClick={() => setConfirmReset(true)}
                 className="mt-3 w-full py-2 text-center font-serif text-sm text-[var(--blood)] underline-offset-4 hover:underline"
               >
-                重置世界
+                删除这段旅程
               </button>
             )}
           </div>
