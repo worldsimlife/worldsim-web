@@ -18,6 +18,33 @@
 - **《西部世界》（westworld，默认）**：Delos 的主题乐园。Angela 在纯白的迎宾大厅接待你，陪你挑选帽子、衣饰与武器，再登上 39 号列车走进甜水镇。镇上的人各有欲望、恐惧与循环——白帽，还是黑帽？枪手，还是绅士？
 - **《西西里的美丽传说》（malena）**：1941 年的西西里小镇 Castelcuto。你初到广场，Malèna 每天从全镇的目光中穿过；欲望、嫉妒与流言在广播、配给与教堂的钟声里发酵。
 
+## 样例
+
+以下截屏来自两个自带世界的实际游玩。
+
+**门槛**——每个世界的第一眼。界面主题、主视觉与文案全部由 pack 配置：西部世界是纯白迎宾大厅，她记得你；西西里是 1941 年的广场，她正穿过全镇的目光。
+
+<p>
+  <img src="docs/screenshots/westworld-threshold.jpg" width="32%" alt="西部世界门槛：安吉拉在纯白大厅回头" />
+  <img src="docs/screenshots/malena-threshold.jpg" width="32%" alt="西西里的美丽传说门槛：玛莲娜倚在绿门边" />
+</p>
+
+**接待即剧情**——进入世界不是填表。Angela 探看你希望这次行程把你带到多远，帽子、身份、装扮在交谈中定下来；玛莲娜不会迎接陌生人，你挡在她去市场的路上，她只说「……有事吗。」接待的形态由角色档案决定，不套模板。
+
+<p>
+  <img src="docs/screenshots/westworld-reception.jpg" width="32%" alt="西部世界接待：安吉拉在迎宾大厅开口" />
+  <img src="docs/screenshots/malena-reception.jpg" width="32%" alt="西西里接待：广场上她停下脚步，没有看你" />
+</p>
+
+**和角色聊聊**——主线之外，近距离交谈：逐句回复、表情随每句话变化，气泡玻璃随画面明暗切换。聊里许下的承诺、留下的印象与记忆，和主线共用同一本账；不在身边时是远程私聊，她只知道你告诉她的事。
+
+<p>
+  <img src="docs/screenshots/westworld-chat-angela.jpg" width="24%" alt="与 Angela 近景聊天" />
+  <img src="docs/screenshots/westworld-chat-clementine.jpg" width="24%" alt="与 Clementine 聊天" />
+  <img src="docs/screenshots/westworld-chat-maeve.jpg" width="24%" alt="与 Maeve 聊天" />
+  <img src="docs/screenshots/malena-chat.jpg" width="24%" alt="与玛莲娜聊天" />
+</p>
+
 ## 快速开始
 
 需要 Node ≥ 22。服务端零第三方依赖（内置 `node:sqlite`）；前端 React + Tailwind，首次运行前构建一次。
