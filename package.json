@@ -1,0 +1,18 @@
+{
+  "description": "WorldSim web runtime: playable narrative worlds with replaceable world packs",
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT",
+  "name": "worldsim-web",
+  "private": true,
+  "scripts": {
+    "import-pack": "node tools/pack-import/import.js",
+    "smoke": "node packages/server/test/smoke.js",
+    "start": "node packages/server/src/index.js",
+    "test": "node --test packages/engine/test/*.test.js packages/llm/test/*.test.js",
+    "build-web": "npm --prefix packages/web install --no-audit --no-fund && npm --prefix packages/web run build"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN" data-period="reception">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>西部世界</title>
+  <meta name="description" content="一个可替换世界包的互动叙事应用">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <!-- 门槛首页：全屏场景、接待角色在场、一句话、一个入口。
+       无选项列表 / 角色介绍 / 元标签。场景图素材暂缺，用 CSS 渐变占位。 -->
+  <section id="view-threshold" class="threshold" aria-label="门槛">
+    <div class="threshold-scene" aria-hidden="true">
+      <div class="threshold-light"></div>
+      <div class="threshold-horizon"></div>
+      <div class="threshold-figure"></div>
+    </div>
+    <div class="threshold-body">
+      <p id="threshold-presence" class="threshold-presence"></p>
+      <h1 id="threshold-title" class="threshold-title">西部世界</h1>
+      <p id="threshold-line" class="threshold-line"></p>
+      <div class="threshold-entry">
+        <label class="visually-hidden" for="player-name">你的名字（可选）</label>
+        <input id="player-name" type="text" maxlength="64" autocomplete="off"
+               placeholder="你的名字（可选）">
+        <label class="visually-hidden" for="pack-select">世界</label>
+        <select id="pack-select" hidden></select>
+        <button id="enter-btn" type="button" class="enter-btn">推门而入</button>
+        <button id="new-journey-btn" type="button" class="text-btn" hidden>开始新的旅程</button>
+        <p id="threshold-error" class="error-line" role="alert" hidden></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 应用主体 -->
+  <div id="app" hidden>
+    <header class="app-header">
+      <div class="app-heading">
+        <span id="scene-title" class="scene-title"></span>
+        <span id="scene-meta" class="scene-meta"></span>
+      </div>
+      <nav class="app-nav" aria-label="主导航">
+        <button type="button" data-view="stage" class="nav-btn is-active">主舞台</button>
+        <button type="button" data-view="chronicle" class="nav-btn">编年史</button>
+        <button type="button" data-view="relations" class="nav-btn">关系</button>
+        <button type="button" data-view="journey" class="nav-btn">旅程</button>
+      </nav>
+    </header>
+
+    <main class="app-main">
+      <!-- 主舞台（接待与正式旅程同一舞台） -->
+      <section id="view-stage" class="view">
+        <div id="present-row" class="present-row" aria-label="在场"></div>
+        <div id="pending-banner" class="pending-banner" hidden>
+          <p id="pending-text"></p>
+          <div class="pending-actions">
+            <button id="pending-retry" type="button">重试这一幕</button>
+            <button id="pending-dismiss" type="button" class="text-btn">稍后再说</button>
+          </div>
+        </div>
+        <article id="narration" class="narration" aria-live="polite"></article>
+        <p id="busy-line" class="busy-line" hidden>正在推进这一幕…</p>
+        <p id="stage-error" class="error-line" role="alert" hidden></p>
+        <div id="options" class="options" aria-label="建议行动"></div>
+        <form id="free-form" class="free-form">
+          <label class="visually-hidden" for="free-input">自由行动</label>
+          <textarea id="free-input" rows="2" maxlength="4000"
+                    placeholder="或者，写下你想做的事…"></textarea>
+          <button id="free-submit" type="submit">行动</button>
+        </form>
+      </section>
+
+      <!-- 编年史 -->
+      <section id="view-chronicle" class="view" hidden>
+        <div id="chronicle-body"></div>
+      </section>
+
+      <!-- 关系 -->
+      <section id="view-relations" class="view" hidden>
+        <div class="relations-layout">
+          <div id="relations-list" class="relations-list"></div>
+          <article id="relation-detail" class="relation-detail"></article>
+        </div>
+      </section>
+
+      <!-- 旅程 -->
+      <section id="view-journey" class="view" hidden>
+        <div id="journey-body"></div>
+        <section class="saves" aria-label="存档">
+          <h2>存档</h2>
+          <div class="save-row">
+            <input id="save-name" type="text" maxlength="128" placeholder="存档名（可选）">
+            <button id="save-btn" type="button">存档</button>
+          </div>
+          <ul id="saves-list" class="saves-list"></ul>
+          <p id="saves-error" class="error-line" role="alert" hidden></p>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

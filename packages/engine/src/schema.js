@@ -1,0 +1,197 @@
+import { TIERS, PRESSURE_LEVELS, DEFENSE_LEVELS } from './constants.js';
+
+const stringArray = { type: 'array', items: { type: 'string' } };
+
+/**
+ * JSON Schema for one turn's settlement — the single structured output the
+ * LLM returns per turn. Only `narration` and `options` are required;
+ * everything else is sparse and may be omitted or empty when nothing changed.
+ */
+export const SETTLEMENT_SCHEMA = {
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  title: 'WorldSimSettlement',
+  type: 'object',
+  required: ['narration', 'options'],
+  properties: {
+    narration: {
+      type: 'string',
+      minLength: 1,
+      description: '本幕叙事全文。NPC 向玩家提问或呈现选择时，叙事停在那里等待玩家。',
+    },
+    sceneTitle: { type: 'string' },
+    location: { type: 'string' },
+    timeOfDay: { type: 'string' },
+    advanceDay: {
+      type: 'boolean',
+      description: '本幕跨入新的一天（循环重置）时为 true，其余省略。跨天结算由代码执行：档位不回落、偏离打折、压力/防御回基线。',
+    },
+    options: {
+      type: 'array',
+      minItems: 3,
+      maxItems: 3,
+      items: { type: 'string', minLength: 1 },
+      description: '界面层的 3 个建议行动，与角色台词无关；含观察、交谈、移动、等待等普通可能。',
+    },
+    present: {
+      ...stringArray,
+      description: '本幕在场角色名全集（可选；给出时以此为准）。',
+    },
+    decisions: {
+      type: 'array',
+      maxItems: 3,
+      description: '稀疏裁定：只写会改变局面的关键 NPC 决定，日常 1-2 人，其余可沉默、背景或缺席。',
+      items: {
+        type: 'object',
+        required: ['character', 'decision'],
+        properties: {
+          character: { type: 'string' },
+          decision: { type: 'string' },
+          reason: { type: 'string', description: '源于其自身欲望、恐惧或职责的理由。' },
+        },
+      },
+    },
+    characterUpdates: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['name'],
+        properties: {
+          name: { type: 'string' },
+          present: { type: 'boolean' },
+          affinityDelta: { type: 'number' },
+          deviationDelta: { type: 'number' },
+          pressure: { type: 'string', enum: PRESSURE_LEVELS },
+          defense: { type: 'string', enum: DEFENSE_LEVELS },
+          note: { type: 'string', description: '他对玩家的印象（可见层）。' },
+          dilemma: { type: 'string', description: '他自身正面对的拉扯（可见层），没有就留空。' },
+          condition: { type: 'string' },
+          outfitAdd: stringArray,
+          outfitRemove: stringArray,
+          itemsAdd: stringArray,
+          itemsRemove: stringArray,
+          basis: {
+            type: 'string',
+            description: '服饰/随身变化的剧情依据：逐字引用本幕 narration 中的原句，否则闸门拒绝落账。',
+          },
+          tierUp: {
+            type: 'boolean',
+            description: '申请升一档。仅当 pressure=临界 且 defense=彻底崩解 时代码闸门放行，一次一级、只升不降。',
+          },
+          requestedTier: { type: 'string', enum: TIERS },
+        },
+      },
+    },
+    promiseUpdates: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['action'],
+        properties: {
+          action: { type: 'string', enum: ['add', 'fulfill'] },
+          id: { type: 'string' },
+          from: { type: 'string' },
+          to: { type: 'string' },
+          text: { type: 'string' },
+        },
+      },
+    },
+    sceneItemUpdates: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['action'],
+        properties: {
+          action: { type: 'string', enum: ['add', 'transfer', 'move', 'remove'] },
+          id: { type: 'string' },
+          name: { type: 'string', description: '物品原名，永不改名、不加修饰词。' },
+          holder: { type: ['string', 'null'] },
+          location: { type: ['string', 'null'] },
+          spot: { type: ['string', 'null'] },
+          status: { type: 'string' },
+          basis: {
+            type: 'string',
+            description: '转移/移动/移除的剧情依据：逐字引用本幕 narration 中的原句。',
+          },
+        },
+      },
+    },
+    playerUpdate: {
+      type: ['object', 'null'],
+      properties: {
+        name: { type: 'string' },
+        identity: { type: 'string' },
+        outfitAdd: stringArray,
+        outfitRemove: stringArray,
+        inventoryAdd: stringArray,
+        inventoryRemove: stringArray,
+        moneyDelta: { type: 'number' },
+        staminaDelta: { type: 'number' },
+        reputationDelta: { type: 'number' },
+        basis: {
+          type: 'string',
+          description: '服饰/随身变化的剧情依据：逐字引用本幕 narration 中的原句。',
+        },
+      },
+    },
+    memoryNote: {
+      type: 'string',
+      description: '本幕值得长期记住的一句事实；没有就留空。',
+    },
+    desireThreadUpdates: {
+      type: 'array',
+      description: '玩家欲望的多条线索，可新增、演化、了结；引擎内部评估，不下发 UI。',
+      items: {
+        type: 'object',
+        required: ['text'],
+        properties: {
+          text: { type: 'string' },
+          status: { type: 'string', enum: ['active', 'resolved'] },
+        },
+      },
+    },
+    playerDilemma: {
+      type: 'boolean',
+      description: '本幕玩家面对源于自身位置与因果链的真正两难时为 true。压力账本许可由代码判定（开场不制造、两次之间至少隔六幕日常）；未获许可时叙事不把两难压给玩家。',
+    },
+    storylineUpdates: {
+      type: 'array',
+      maxItems: 3,
+      description: '故事线低频维护：按 title 更新当前拍与戏剧问题（引擎层台账）。',
+      items: {
+        type: 'object',
+        required: ['title'],
+        properties: {
+          title: { type: 'string' },
+          beat: { type: 'string', description: '当前拍一句话。' },
+          question: { type: 'string', description: '戏剧问题一句话。' },
+        },
+      },
+    },
+    conflictUpdates: {
+      type: 'array',
+      maxItems: 3,
+      description: '世界里正在推进的冲突线（可见层）：只写本幕真正浮到玩家面前的线，按 title 更新同一条；gist 是玩家已经能看懂的梗概，involved 是牵涉其中的角色名。',
+      items: {
+        type: 'object',
+        required: ['title'],
+        properties: {
+          title: { type: 'string', description: '这条线的名字，简短具体，如「地契催缴」。' },
+          gist: { type: 'string' },
+          detail: { type: 'string', description: '引擎层最新进展一句话（不下发 UI）。' },
+          heat: { type: 'number', description: '引擎层烈度 0-100。' },
+          involved: stringArray,
+        },
+      },
+    },
+    phaseTransition: {
+      type: ['object', 'null'],
+      description: '阶段转场，如接待结束登车进入旅程。只向前，不回退。',
+      properties: {
+        to: { type: 'string', enum: ['reception', 'journey'] },
+        location: { type: 'string' },
+        timeOfDay: { type: 'string' },
+        sceneTitle: { type: 'string' },
+      },
+    },
+  },
+};

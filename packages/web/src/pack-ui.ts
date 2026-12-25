@@ -1,0 +1,231 @@
+// Pack UI configuration: everything world-specific the interface shows —
+// threshold copy and wordmarks, reception opening, scene themes, location
+// -> asset mapping — comes from the pack's theme.json `ui` section, served
+// by getHome. This file holds only the neutral default (a pack with no ui
+// section still opens and plays) and the merge/lookup logic. The skeleton
+// (threshold, reception, stage, world drawer) is shared by every world;
+// packs change skin and copy, never behavior, and cannot inject code.
+
+import type { CSSProperties } from "react";
+
+export interface SceneThemeDef {
+  name: string;
+  bright: boolean;
+  vars: Record<string, string>;
+}
+
+export interface SceneRule {
+  locationPattern?: string;
+  excludePattern?: string;
+  phasePattern?: string;
+  theme: string;
+  themeNight?: string;
+}
+
+export interface SceneVisualDef {
+  locationPattern?: string;
+  asset?: string;
+  alt: string;
+  bright?: boolean;
+}
+
+export interface PackUi {
+  storagePrefix: string;
+  hatLabels: { white: string; black: string } | null;
+  backLabel: string;
+  loadingLine: string;
+  conflictsEmptyLine: string;
+  threshold: {
+    theme: string;
+    heroAsset: string | null;
+    heroAlt: string;
+    wordmarkLeft: string;
+    wordmarkRight: string;
+    speakerName: string;
+    greeting: string;
+    greetingChars: number;
+    returningSuffix: string;
+    returningLine: string;
+    introLine: string;
+    enterLabel: string;
+    continueLabel: string;
+    newReceptionLabel: string;
+    footerNote: string;
+    attributionPrefix: string;
+    palette: { ink: string; muted: string; soft: string; line: string; fade: string };
+  };
+  reception: {
+    wordmark: string;
+    speakerName: string;
+    heroAsset: string | null;
+    heroAlt: string;
+    opening: string;
+    openingChoices: string[];
+    fallbackChoices: string[];
+    boardLabel: string;
+    boardingLabel: string;
+    stayLabel: string;
+    stayMessage: string;
+    waitingLine: string;
+    inputLabel: string;
+    inputPlaceholder: string;
+    inputWaitingPlaceholder: string;
+    emptyInputError: string;
+    turnError: string;
+    boardError: string;
+    palette: {
+      bg: string; ink: string; dim: string; accent: string;
+      border: string; bubble: string; blood: string; onAccent: string;
+    };
+  };
+  sceneThemes: Record<string, SceneThemeDef>;
+  nightishPattern: string;
+  sceneRules: SceneRule[];
+  defaultSceneTheme: string;
+  sceneVisuals: SceneVisualDef[];
+  sceneCaption: {
+    brightFade: string; brightInk: string; brightMuted: string;
+    darkInk: string; darkMuted: string;
+  };
+}
+
+const vars = (
+  bg: string, surface: string, surface2: string, text: string, dim: string,
+  border: string, accent: string, onAccent: string, blood: string,
+): Record<string, string> => ({
+  "--bg": bg, "--surface": surface, "--surface-2": surface2, "--text": text,
+  "--dim": dim, "--border": border, "--accent": accent,
+  "--on-accent": onAccent, "--blood": blood,
+});
+
+/** Local storage is scoped by origin, not by deployment: two deployments
+ *  of the same pack served from one origin under different paths would
+ *  share plain `${prefix}-...` keys and leak each other's local state
+ *  (the reception session above all). Scope every key by the deployment's
+ *  base path; a root deployment keeps the plain key, so existing local
+ *  state there is untouched. */
+export function scopedStorageKey(prefix: string, name: string): string {
+  const dir =
+    typeof location === "undefined" ? "/" : location.pathname.replace(/[^/]*$/, "");
+  return dir === "/" ? `${prefix}-${name}` : `${prefix}-${name}@${dir}`;
+}
+
+/** Neutral default: no world copy, no assets — a bare pack still plays. */
+export const NEUTRAL_PACK_UI: PackUi = {
+  storagePrefix: "worldsim",
+  hatLabels: null,
+  backLabel: "← 首页",
+  loadingLine: "正在进入这个世界…",
+  conflictsEmptyLine: "表面还算平静。",
+  threshold: {
+    theme: "day",
+    heroAsset: null,
+    heroAlt: "",
+    wordmarkLeft: "WORLDSIM",
+    wordmarkRight: "",
+    speakerName: "",
+    greeting: "「欢迎来到这个世界。」",
+    greetingChars: 11,
+    returningSuffix: "您回来了。」",
+    returningLine: "这个世界还记得你。",
+    introLine: "门后是一个正在运转的世界。不必急着决定你要成为谁。",
+    enterLabel: "走进去",
+    continueLabel: "继续旅程",
+    newReceptionLabel: "开始新的接待",
+    footerNote: "含成人与暴力主题；角色均为成年人。",
+    attributionPrefix: "引擎规则与世界档案移植自开源项目",
+    palette: { ink: "#26221c", muted: "#7a6a4f", soft: "#5c5344", line: "#9a7b4f", fade: "#f4efe4" },
+  },
+  reception: {
+    wordmark: "WORLDSIM",
+    speakerName: "接待者",
+    heroAsset: null,
+    heroAlt: "",
+    opening: "门在你身后合上。接待者抬起头，看着你，像在掂量你为何而来。\n\n「欢迎。先别急着决定你要成为谁——告诉我，你希望这次行程把你带到多远？」",
+    openingChoices: ["我想看看自己能变成什么样", "先告诉我，这里到底是什么地方", "（不说话，先看着对方）"],
+    fallbackChoices: ["先听对方继续说", "问一句心里想问的", "在原地停留一会儿"],
+    boardLabel: "进入这个世界",
+    boardingLabel: "门正在开启…",
+    stayLabel: "先停留一会儿",
+    stayMessage: "先不进入。我还想在这里多待一会儿。",
+    waitingLine: "对方正在回应你",
+    inputLabel: "对接待者说",
+    inputPlaceholder: "回应——或者追问、拒绝、沉默…",
+    inputWaitingPlaceholder: "对方正在看着你…",
+    emptyInputError: "说点什么——回答、追问，或者拒绝。",
+    turnError: "话卡在半途，接待中断了。你的话已经说出口，点「再说一次」对方会接着听，不必重打。",
+    boardError: "门一时没有开启。你们的对话都还在，稍后再进入也可以。",
+    palette: {
+      bg: "#f4efe4", ink: "#26221c", dim: "#8a7a5f", accent: "#9a7b4f",
+      border: "#ddd2ba", bubble: "#e9dfc9", blood: "#b0402f", onAccent: "#ffffff",
+    },
+  },
+  sceneThemes: {
+    day: { name: "day", bright: true, vars: vars("#f4efe4", "#fffaf0", "#ece2cc", "#2c261c", "#77684e", "#ddd0b8", "#86681d", "#fffaf0", "#a83a2a") },
+    dusk: { name: "dusk", bright: false, vars: vars("#3d2a20", "#4d3628", "#5d4232", "#f6e3cd", "#dbb28e", "#6e4c38", "#e8a858", "#2a1608", "#eda08c") },
+    night: { name: "night", bright: false, vars: vars("#161a22", "#1f242f", "#2a303d", "#e8e2d4", "#aeb8c4", "#39414f", "#dcb95e", "#1c1607", "#e89a8a") },
+  },
+  nightishPattern: "黄昏|傍晚|夜晚|晚上|深夜|午夜",
+  sceneRules: [
+    { phasePattern: "黄昏|傍晚", theme: "dusk" },
+    { phasePattern: "夜晚|晚上|深夜|午夜", theme: "night" },
+  ],
+  defaultSceneTheme: "day",
+  sceneVisuals: [{ alt: "这个世界的一角" }],
+  sceneCaption: {
+    brightFade: "#f4efe4", brightInk: "#26221c", brightMuted: "#7a6a4f",
+    darkInk: "#f3ead8", darkMuted: "#d8c690",
+  },
+};
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** Deep-merge a pack's ui section over the neutral default. */
+export function mergePackUi(raw: unknown): PackUi {
+  if (!isObject(raw)) return NEUTRAL_PACK_UI;
+  const merge = (base: unknown, over: unknown): unknown => {
+    if (isObject(base) && isObject(over)) {
+      const out: Record<string, unknown> = { ...base };
+      for (const [k, v] of Object.entries(over)) out[k] = merge(base[k], v);
+      return out;
+    }
+    return over === undefined ? base : over;
+  };
+  return merge(NEUTRAL_PACK_UI, raw) as PackUi;
+}
+
+export interface SceneTheme {
+  name: string;
+  bright: boolean;
+  vars: CSSProperties;
+}
+
+export function sceneThemeOf(ui: PackUi, key: string): SceneTheme {
+  const def = ui.sceneThemes[key] ?? ui.sceneThemes[ui.defaultSceneTheme] ??
+    NEUTRAL_PACK_UI.sceneThemes.day!;
+  return { name: def.name, bright: def.bright, vars: def.vars as CSSProperties };
+}
+
+/** Scene/time adaptive theme, driven by the pack's ordered rules. */
+export function resolveSceneTheme(ui: PackUi, location: string, phase: string): SceneTheme {
+  const nightish = new RegExp(ui.nightishPattern).test(phase);
+  for (const rule of ui.sceneRules) {
+    if (rule.locationPattern) {
+      if (!new RegExp(rule.locationPattern).test(location)) continue;
+      if (rule.excludePattern && new RegExp(rule.excludePattern).test(location)) continue;
+    }
+    if (rule.phasePattern && !new RegExp(rule.phasePattern).test(phase)) continue;
+    return sceneThemeOf(ui, nightish && rule.themeNight ? rule.themeNight : rule.theme);
+  }
+  return sceneThemeOf(ui, ui.defaultSceneTheme);
+}
+
+export function resolveSceneVisual(ui: PackUi, location: string): SceneVisualDef {
+  for (const visual of ui.sceneVisuals) {
+    if (!visual.locationPattern) return visual;
+    if (new RegExp(visual.locationPattern).test(location)) return visual;
+  }
+  return { alt: location };
+}

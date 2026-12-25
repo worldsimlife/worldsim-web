@@ -1,0 +1,1 @@
+{"description":"worldsim-web HTTP API + SQLite storage (Node built-ins only, zero dependencies)","engines":{"node":">=22"},"name":"@worldsim-web/server","private":true,"scripts":{"smoke":"node test/smoke.js","start":"node src/index.js"},"type":"module","version":"0.1.0"}

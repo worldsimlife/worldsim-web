@@ -1,0 +1,12 @@
+export { createInitialState, advanceDay } from './src/state.js';
+export { buildPrompt } from './src/prompt.js';
+export { SETTLEMENT_SCHEMA } from './src/schema.js';
+export { applySettlement, playerDilemmaAllowed } from './src/settlement.js';
+export { settlementViolations } from './src/violations.js';
+export { projectVisibleState } from './src/projection.js';
+export { dueInterlocks } from './src/interlocks.js';
+export {
+  TIERS, PRESSURE_LEVELS, DEFENSE_LEVELS,
+  DEVIATION_CARRY, INTERLOCK_COOLDOWN_TURNS,
+} from './src/constants.js';
+export { buildReceptionPrompt, RECEPTION_SCHEMA } from './src/reception.js';

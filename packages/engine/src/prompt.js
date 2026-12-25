@@ -1,0 +1,228 @@
+import { dueInterlocks } from './interlocks.js';
+import { SETTLEMENT_SCHEMA } from './schema.js';
+import { playerDilemmaAllowed } from './settlement.js';
+import { aliasesOf, locationMatches, roundInt } from './util.js';
+
+/** The 循环注册 section of an engine archive — the only engine-archive
+ *  excerpt fed, and only for focal characters (registration + reset rules
+ *  are director's ledger; fate/author layers stay partitioned). */
+function registrationExcerpt(engineArchive) {
+  if (!engineArchive) return '';
+  const m = engineArchive.match(/### 世界法则·循环注册[\s\S]*?(?=\n### |\n## |$)/);
+  return m ? m[0].trim() : '';
+}
+
+/** Region whose public archive belongs to this prose location: exact name,
+ *  else loose containment/token match, else none (never a wrong region). */
+function focalRegion(seed, location) {
+  const regions = seed?.regions ?? [];
+  return (
+    regions.find((r) => r.name === location) ??
+    regions.find((r) => locationMatches(r.name, location) && r.name.length >= 3) ??
+    null
+  );
+}
+
+/**
+ * Assemble one turn's prompt. Returns { system, user } (the llm package
+ * also accepts a messages array; this engine always returns this shape).
+ *
+ * Partition rule: focal characters (present, reception character, due
+ * interlock characters) contribute their full public archive; the engine
+ * layer contributes the 循环注册 excerpt plus necessary state lines
+ * (tier / deviation / pressure / defense). Fate/author layers of engine
+ * archives are never fed, and nothing here is
+ * shown to the player — visible projection is projectVisibleState's job.
+ */
+export function buildPrompt(state, seed, playerAction) {
+  const reception = seed?.pack?.reception ?? null;
+  const due = dueInterlocks(state, seed);
+  const focal = new Set(state.present ?? []);
+  if (state.phase === 'reception' && reception?.character) focal.add(reception.character);
+  for (const node of due) for (const name of node.characters) focal.add(name);
+  // Whoever the player names (by canonical name or pack alias) is focal:
+  // their full public archive must be in the room when they are addressed.
+  if (typeof playerAction === 'string' && playerAction.trim()) {
+    for (const c of seed?.characters ?? []) {
+      if (aliasesOf(c).some((a) => a.length >= 2 && playerAction.includes(a))) {
+        focal.add(c.name);
+      }
+    }
+  }
+  if (seed?.pack?.playerCharacter) focal.delete(seed.pack.playerCharacter);
+
+  const seedCharacters = new Map((seed?.characters ?? []).map((c) => [c.name, c]));
+  const region = focalRegion(seed, state.location);
+
+  const system = [
+    '你是一个互动叙事世界的引擎兼叙事者。每一幕，你先在心里裁定会改变局面的关键角色决定，再把这一幕写成一体的叙事，最后只输出符合给定 JSON Schema 的结算对象，不输出任何解释文字。',
+    '',
+    '叙事的几条正向约定：',
+    '- 角色按自己的档案行动：他们的欲望、恐惧、职责与底线决定他们说什么、做什么；玩家的话是世界内的言语，他们可以听从、忽略、误解或回敬。',
+    '- 裁定是稀疏的：日常一幕只有一两位关键角色做出改变局面的决定，其余人可以沉默、作背景或不在场；叙事顺着决定自然展开，不点名轮转。',
+    '- 压力分布在所有角色身上：每个人都面对源于自身欲望、恐惧与职责的拉扯，并在叙事中做出自己的选择；玩家只在他自己的位置自然产生两难时才面对两难，观察、交谈、移动、等待、沉默始终是真实的可能。',
+    '- 停链等待：当角色向玩家提问或把选择摆到玩家面前，叙事就停在那里，把话头留给玩家。界面层的 3 个建议选项与台词无关，台词自然收尾，选项另行给出。',
+    '- 成人之间的欲望与亲密是这个世界主题的一部分，以文学化的感官、心理与关系张力真实呈现，写出人物的主动、迟疑与后果。',
+    '- 文风：句子以肯定陈述推进，情绪落在动作、物件与停顿上；对白一人一腔，潜台词优先。界面选项每轮给 3 条形态不同的建议（观察、交谈、移动、等待、亲近、离开按情境取）。',
+    '- 服饰与随身是自由混搭的状态，身份只是默认模板；变化跟着剧情发生，并在结算里用 basis 逐字引用叙事原句。场景物品用原名，转移跟着剧情发生。承诺只在人物真正许诺时入账。',
+    '- 自主性档位依次为脚本、漂移、觉醒、变质。人物在压力临界且防御彻底崩解的那一幕，可以在结算里申请升一档（tierUp），代码闸门裁决。',
+    ...(state.phase === 'reception'
+      ? [
+          '- 现在是接待阶段，而接待本身就是剧情：接待者以自己的方式迎接玩家，探看他的欲望——欲望是多条可演化的线索，在交谈中逐渐显形，而不是一句问答定下目标。帽子、服饰、武器之类的选择是戏剧性的自我呈现；当接待自然走到尽头，登车或等价的转场把玩家送进正式旅程，用 phaseTransition 标记。',
+        ]
+      : []),
+    '',
+    '输出 JSON Schema：',
+    JSON.stringify(SETTLEMENT_SCHEMA),
+  ].join('\n');
+
+  const lines = [];
+  lines.push('【当前状态】');
+  // Machine-readable header lines (also used by the llm mock adapter).
+  lines.push(`phase: ${state.phase}`);
+  lines.push(`turn: ${state.turn}`);
+  lines.push(`day: ${state.day}`);
+  lines.push(`timeOfDay: ${state.timeOfDay}`);
+  lines.push(`location: ${state.location}`);
+  if (reception?.character) lines.push(`receptionCharacter: ${reception.character}`);
+  lines.push(`playerName: ${state.player.name}`);
+  lines.push(`present: ${(state.present ?? []).join(', ')}`);
+  lines.push(
+    `玩家：${state.player.name}${state.player.identity ? `（${state.player.identity}）` : ''}` +
+      `；着装：${state.player.outfit.join('、') || '未定'}` +
+      `；随身：${state.player.inventory.join('、') || '无'}` +
+      `；钱 ${roundInt(state.player.money ?? 0)}，体力 ${roundInt(state.player.stamina ?? 100)}，声望 ${roundInt(state.player.reputation ?? 0)}`,
+  );
+  if (state.sceneTitle) lines.push(`场景：${state.sceneTitle}`);
+
+  if (seed?.settingPublic) lines.push('', '【世界设定（公开层）】', seed.settingPublic);
+  if (seed?.pack?.engineLaws) {
+    lines.push('', '【核心法则（引擎层，导演台账）】', seed.pack.engineLaws);
+  }
+  if (region?.publicArchive) {
+    lines.push('', `【当前区域：${region.name}（公开档案）】`, region.publicArchive);
+  }
+
+  const roster = (seed?.characters ?? [])
+    .filter((c) => !focal.has(c.name))
+    .map((c) => `${c.name}${c.identity ? `（${c.identity}）` : ''}`);
+  if (roster.length) lines.push('', `【世界中的其他人物】${roster.join('；')}`);
+
+  for (const name of focal) {
+    const seedChar = seedCharacters.get(name);
+    const c = state.characters[name];
+    if (!seedChar && !c) continue;
+    lines.push('', `【焦内角色：${name}${seedChar?.identity ? `（${seedChar.identity}）` : ''}】`);
+    if (seedChar?.publicArchive) lines.push(seedChar.publicArchive);
+    if (c) {
+      // Engine layer, necessary lines only.
+      const reg = registrationExcerpt(seedChar?.engineArchive);
+      if (reg) lines.push(reg);
+      lines.push(
+        (c.tier
+          ? `状态行：档位 ${c.tier}，偏离 ${roundInt(c.deviation ?? 0)}，压力 ${c.pressure}，防御 ${c.defense}，`
+          : '状态行：非循环角色，记忆完整跨循环，') +
+          `对玩家好感 ${roundInt(c.affinity ?? 0)}${c.present ? '，在场' : '，不在场'}` +
+          `${c.outfit.length ? `；着装：${c.outfit.join('、')}` : ''}` +
+          `${c.items.length ? `；随身：${c.items.join('、')}` : ''}` +
+          `${c.note ? `；对玩家的印象：${c.note}` : ''}` +
+          `${c.dilemma ? `；自身拉扯：${c.dilemma}` : ''}` +
+          `${c.condition ? `；状态：${c.condition}` : ''}`,
+      );
+    }
+  }
+
+  const openPromises = (state.promises ?? []).filter((p) => p.status === 'open');
+  if (openPromises.length) {
+    lines.push('', '【未了承诺】');
+    for (const p of openPromises) lines.push(`- ${p.from} 对 ${p.to}：${p.text}（${p.id}）`);
+  }
+
+  const liveItems = (state.sceneItems ?? []).filter((i) => i.status !== 'gone');
+  if (liveItems.length) {
+    lines.push('', '【场景物品账（原名不改）】');
+    for (const i of liveItems) {
+      lines.push(
+        `- ${i.name}（${i.id}）：${i.holder ? `在 ${i.holder} 手中` : `在 ${i.location ?? ''}${i.spot ? `·${i.spot}` : ''}`}`,
+      );
+    }
+  }
+
+  const activeThreads = (state.desireThreads ?? []).filter((t) => t.status === 'active');
+  if (activeThreads.length) {
+    lines.push('', '【玩家欲望线索（引擎内部，可演化）】');
+    for (const t of activeThreads) lines.push(`- ${t.text}`);
+  }
+
+  // Conflict / storyline ledger: titles every turn, detail on a slow
+  // cadence or when a focal character is involved (director's ledger,
+  // present but not paid for in full every turn).
+  const ledgerDetail = (state.turn ?? 0) % 5 === 0;
+  const conflicts = state.conflicts ?? [];
+  if (conflicts.length) {
+    lines.push('', '【冲突（引擎层台账）】');
+    for (const c of conflicts) {
+      const detail =
+        ledgerDetail || (c.involved ?? []).some((n) => focal.has(n));
+      lines.push(
+        detail && c.detail
+          ? `- ${c.code ? `${c.code} ` : ''}《${c.title}》${c.heat ? `烈度${roundInt(c.heat)}` : ''}：${c.detail}`
+          : `- 《${c.title}》`,
+      );
+    }
+  }
+  const storylines = state.storylines ?? [];
+  if (storylines.length) {
+    lines.push('', '【故事线（引擎层台账）】');
+    for (const l of storylines) {
+      lines.push(ledgerDetail && (l.beat || l.question)
+        ? `- 《${l.title}》${l.beat}${l.question ? `——${l.question}` : ''}`
+        : `- 《${l.title}》`);
+    }
+  }
+
+  const recentMemories = (state.memories ?? []).slice(-10);
+  if (recentMemories.length) {
+    lines.push('', '【共同记忆（近）】');
+    for (const m of recentMemories) lines.push(`- 第${m.turn}幕：${m.text}`);
+  }
+
+  if (due.length) {
+    lines.push('', '【本幕到期的互锁节点（让相关人物入焦，事件自然发生）】');
+    for (const node of due) {
+      lines.push(`- ${node.id}：${node.characters.join('、')}——${node.description ?? ''}`);
+    }
+  }
+
+  // Recent plot tail: last two turns, capped — continuity靠具体事实，
+  // 更早的承接靠记忆与状态账。
+  const recent = (state.recentTurns ?? []).slice(-2);
+  if (recent.length) {
+    lines.push('', '【最近剧情】');
+    recent.forEach((t, i) => {
+      const cap = i === recent.length - 1 ? 600 : 300;
+      lines.push(
+        `【第${t.day}天·${t.timeOfDay}·${t.location}《${t.sceneTitle ?? ''}》】` +
+          (t.playerAction ? `\n玩家行动：${t.playerAction}` : '') +
+          `\n${String(t.narration ?? '').slice(0, cap)}`,
+      );
+    });
+  }
+
+  lines.push(
+    '',
+    `【压力账本】第${(state.turn ?? 0) + 1}幕；本轮玩家两难许可：${
+      playerDilemmaAllowed(state) ? '可（因果链自然形成时）' : '否（playerDilemma=false）'
+    }。`,
+  );
+  lines.push('');
+  if (typeof playerAction === 'string' && playerAction.trim()) {
+    lines.push(`【玩家行动】${playerAction.trim()}`);
+  } else if (state.turn === 0) {
+    lines.push('【开场】玩家刚刚抵达。写下开场这一幕，把话头留给玩家。');
+  } else {
+    lines.push('【推进】玩家没有给出新的行动，顺着当前局面推进一幕，把话头留给玩家。');
+  }
+
+  return { system, user: lines.join('\n') };
+}

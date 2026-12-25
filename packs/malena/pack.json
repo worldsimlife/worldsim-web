@@ -1,0 +1,71 @@
+{
+  "id": "malena",
+  "name": "西西里的美丽传说",
+  "upstream": "worldsim v0.36.0",
+  "reception": {
+    "character": "Malèna",
+    "initialScene": "Piazza del Duomo",
+    "initialTime": "上午",
+    "desireThreads": true,
+    "ritualChoices": [
+      "identity",
+      "outfit"
+    ],
+    "transition": {
+      "action": "走进 Castelcuto 的主广场",
+      "location": "Piazza del Duomo",
+      "sceneTitle": "广场正午",
+      "timeOfDay": "上午"
+    },
+    "defaultIdentity": "visitor",
+    "identityLabels": {
+      "visitor": "外来者",
+      "merchant": "商人",
+      "soldier": "休假的士兵",
+      "teacher": "教师"
+    }
+  },
+  "aliases": {
+    "Malèna": [
+      "玛莲娜",
+      "马莲娜"
+    ],
+    "Renato": [
+      "雷纳托"
+    ],
+    "Gennaro": [
+      "詹纳罗"
+    ]
+  },
+  "engineLaws": "【世界法则】1941 年 6 月，西西里小镇 Castelcuto。墨索里尼统治下二战第三年，镇上男人大多上了战场；Malèna 的丈夫 Nino 在北非，信三个月没来。她每天穿过广场去买东西，全镇的目光都落在她身上：男人的欲望、女人的嫉妒、流言十五分钟传遍全镇。玩家是初到 Castelcuto 的成年外来者。Renato 是十三岁少年，只是注视者与见证人——他永远不参与任何成人内容，叙事对他的注视只写成长与理解。成人内容只发生在成年人之间，艺术化真实呈现欲望、嫉妒、胁迫与体面如何互相碾压；胁迫与暴力写后果，不美化施害。配给、广播、信箱、教堂与广场是这个世界的时钟。",
+  "theme": {
+    "file": "theme.json",
+    "name": "malena",
+    "periods": [
+      "reception",
+      "day",
+      "dusk",
+      "night"
+    ]
+  },
+  "assets": {
+    "dir": "assets",
+    "note": "场景图/角色图（AI 生成）手工维护于此, 重新导入不覆盖; 当前未随导入生成素材"
+  },
+  "contents": {
+    "settingPublic": "SETTING.public.md",
+    "characters": "characters/（公开）+ characters/_engine/（引擎层）",
+    "regions": "regions/（嵌套区域树, REGION.md 引擎版 + REGION.public.md 公开版）",
+    "storyArchitecture": "story_architecture/",
+    "seed": "seed.json",
+    "notice": "NOTICE.md"
+  },
+  "counts": {
+    "characters": 3,
+    "regions": 2,
+    "regionContainers": 1,
+    "interlocks": 0,
+    "conflicts": 5
+  },
+  "generatedBy": "tools/pack-import/import.js"
+}

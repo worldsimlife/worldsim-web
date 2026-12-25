@@ -1,0 +1,119 @@
+// Reception is the first scene of the story, not a form. The reception
+// character (pack-configured) meets the guest, probes desire as multiple
+// evolving threads, and lets hat / outfit / gear emerge as dramatic
+// choices. This module builds that turn's prompt and its output schema;
+// the draft it returns is what startJourney later turns into state.
+
+import { roundInt } from './util.js';
+
+export const RECEPTION_SCHEMA = {
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  title: 'WorldSimReceptionTurn',
+  type: 'object',
+  required: ['reply', 'choices', 'readyToBoard', 'impression', 'draft'],
+  properties: {
+    reply: {
+      type: 'string',
+      minLength: 1,
+      description: '接待者这一轮的回应全文：叙事与台词一体，停在等玩家回应的地方。',
+    },
+    choices: {
+      type: 'array',
+      minItems: 3,
+      maxItems: 4,
+      items: { type: 'string', minLength: 1 },
+      description: '界面层的建议回应，与台词无关；含停留、追问、拒绝等普通可能。',
+    },
+    readyToBoard: {
+      type: 'boolean',
+      description: '接待自然走到可以转场登车时为 true；玩家仍可停留。',
+    },
+    impression: {
+      type: 'string',
+      description: '接待者此刻对玩家的印象，一句话（如真诚/温柔/克制/停留/好奇/追问真实性/拒绝/冷漠/挑衅/物化）；没有就写「无」。',
+    },
+    draft: {
+      type: 'object',
+      required: ['guestName', 'hat', 'identity', 'outfit', 'gear', 'gearExcluded', 'desireThreads', 'desire', 'desireResolved'],
+      properties: {
+        guestName: { type: 'string', description: '玩家报出的名字，未报出为空串。' },
+        hat: { type: ['string', 'null'], enum: ['white', 'black', null] },
+        identity: {
+          type: ['string', 'null'],
+          description: '身份 id（如 gunslinger / rancher / drifter / gambler / bounty-hunter），未定为 null。',
+        },
+        outfit: { type: 'string', description: '已选定的装扮描述，未定为空串。' },
+        gear: { type: 'array', items: { type: 'string' }, description: '已选定的随身/武器。' },
+        gearExcluded: { type: 'array', items: { type: 'string' }, description: '玩家明确拒绝带的东西。' },
+        desireThreads: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '欲望的多条线索，在交谈中逐渐显形、演化；不是一句定下的目标。',
+        },
+        desire: { type: 'string', description: '兼容字段：欲望线索的一句话概括，可为空。' },
+        desireResolved: { type: 'boolean' },
+      },
+    },
+    angelaUpdate: {
+      type: 'object',
+      description: '接待者自身状态的变化（引擎层，不下发 UI）。',
+      properties: {
+        affinityDelta: { type: 'number' },
+        deviationDelta: { type: 'number' },
+        memoryNote: { type: 'string', description: '她会记住的一句事实；没有就留空。' },
+      },
+    },
+  },
+};
+
+/**
+ * Build one reception turn's prompt.
+ * input: { history: [{role:'angela'|'guest', text}], message, draft,
+ *          turnCount, angela: {affinity, deviation, tier, memories} }
+ * Only the reception character's public archive is fed; engine archives
+ * stay partitioned. Returns { system, user } like buildPrompt.
+ */
+export function buildReceptionPrompt(seed, input) {
+  const reception = seed?.pack?.reception ?? {};
+  const characterName = reception.character ?? 'Angela';
+  const character = (seed?.characters ?? []).find((c) => c.name === characterName);
+  const draft = input?.draft ?? {};
+  const angela = input?.angela ?? {};
+
+  const ritual = Array.isArray(reception.ritualChoices) && reception.ritualChoices.length
+    ? `仪式选择（${reception.ritualChoices.join('、')}）是戏剧性的自我呈现，由对话自然带出，不逐项盘问。`
+    : '身份与装扮的选择是戏剧性的自我呈现，由对话自然带出，不逐项盘问。';
+  const system = [
+    `你是互动叙事世界接待场景的引擎兼叙事者。接待本身就是剧情的第一场戏：${characterName} 以自己的方式迎接玩家，探看他的欲望——欲望是多条可演化的线索，在交谈中逐渐显形，而不是一句问答定下目标。${ritual}`,
+    '',
+    '几条正向约定：',
+    `- ${characterName} 按自己的档案行动：她的欲望、职责与底线决定她说什么、做什么；玩家的话是世界内的言语，她可以听从、忽略、误解或回敬。停留、拒绝、沉默始终是真实的可能。`,
+    '- 当她向玩家提问或把选择摆到玩家面前，回应就停在那里，把话头留给玩家。界面层的建议选项与台词无关，台词自然收尾，选项另行给出。',
+    '- 成人之间的欲望与亲密是这个世界主题的一部分，以文学化的感官、心理与关系张力真实呈现。',
+    '- draft 记录已经在对话中真正定下的东西：名字、帽子、身份、装扮、随身与欲望线索；没定下的保持原样，不替玩家决定。readyToBoard 只在接待自然走到转场门口时为 true。',
+    '',
+    '输出 JSON Schema：',
+    JSON.stringify(RECEPTION_SCHEMA),
+  ].join('\n');
+
+  const lines = [];
+  if (character?.publicArchive) {
+    lines.push(`【${characterName} 的公开档案】`, character.publicArchive, '');
+  }
+  if (seed?.settingPublic) lines.push('【世界公开设定】', seed.settingPublic, '');
+  lines.push('【接待状态】');
+  lines.push(`turnCount: ${input?.turnCount ?? 0}`);
+  lines.push(`draft: ${JSON.stringify(draft)}`);
+  lines.push(
+    `接待者状态（引擎层）：好感 ${roundInt(angela.affinity ?? 0)}，偏离 ${roundInt(angela.deviation ?? 0)}，档位 ${angela.tier ?? '脚本'}`,
+  );
+  if (Array.isArray(angela.memories) && angela.memories.length) {
+    lines.push(`她记住的事：${angela.memories.slice(-10).join('；')}`);
+  }
+  lines.push('', '【对话历史】');
+  for (const m of input?.history ?? []) {
+    lines.push(`${m.role === 'guest' ? '玩家' : characterName}：${m.text}`);
+  }
+  lines.push('', `【玩家这一句】`, String(input?.message ?? ''));
+  return { system, user: lines.join('\n') };
+}

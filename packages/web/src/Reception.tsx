@@ -1,0 +1,639 @@
+import { memo, useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
+import type { Actions } from "../../server/src/actions";
+import { api, type ApiResponse } from "./api";
+import { scopedStorageKey, type PackUi } from "./pack-ui";
+import { packAssetUrl } from "./pack-assets";
+
+const FIELDS = actionFields<typeof Actions>();
+
+type TurnResult = ApiResponse<typeof api, "receptionTurn">;
+type Draft = TurnResult["draft"];
+type Message = { role: "angela" | "guest"; text: string };
+
+type ReceptionUi = PackUi["reception"];
+
+/** 旧版 localStorage 会话里客户端持有的安吉拉引擎状态；只在首次
+ *  receptionTurn 时一次性迁入服务端会话，之后从本地删除。 */
+interface LegacyAngela {
+  affinity: number;
+  deviation: number;
+  tier: "脚本" | "漂移" | "觉醒" | "变质";
+  memories: string[];
+}
+
+/** 待处理轮次：发送后持久化，离开页面再回来靠 turnId 恢复生成中
+ *  状态并续上结果，不必重输。失败轮次同样持久化，回来能看到
+ *  失败与「再说一次」入口。 */
+interface PendingTurn {
+  message: string;
+  turnCount: number;
+  turnId: string;
+}
+interface FailedTurn extends PendingTurn {
+  error: string;
+}
+
+interface Session {
+  messages: Message[];
+  draft: Draft;
+  /** 服务端接待会话 id；安吉拉的好感/偏离/档位/记忆与场景状态只存服务端。 */
+  sessionId?: string;
+  legacyAngela?: LegacyAngela;
+  choices: string[];
+  ready: boolean;
+  impression: string;
+  pendingTurn?: PendingTurn | null;
+  failedTurn?: FailedTurn | null;
+}
+
+function newTurnId(): string {
+  const uuid = globalThis.crypto?.randomUUID?.();
+  return uuid ?? `turn_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
+// Scoped by deployment path: a sibling deployment of the same pack on
+// this origin must not see this reception session (see pack-ui).
+const storageKey = (prefix: string) => scopedStorageKey(prefix, "reception-v2");
+const legacyStorageKey = (prefix: string) => scopedStorageKey(prefix, "reception-v1");
+
+/** 错误文案只说中文、给可恢复路径；服务端英文校验信息不直接上屏。 */
+function friendlyError(e: unknown, fallback: string): string {
+  const msg = e instanceof Error ? e.message : "";
+  return /[\u4e00-\u9fff]/.test(msg) ? msg : fallback;
+}
+
+/* 接待是剧情的第一场戏，不是流程：开场白与首轮选项由 pack 配置给出，
+   然后停下来等游客回应。 */
+function openingSession(rc: ReceptionUi): Session {
+  return {
+    messages: [{ role: "angela", text: rc.opening }],
+    draft: {
+      guestName: "",
+      hat: null,
+      identity: null,
+      outfit: "",
+      gear: [],
+      gearExcluded: [],
+      desireThreads: [],
+      desire: "",
+      desireResolved: false,
+    },
+    choices: rc.openingChoices,
+    ready: false,
+    impression: "无",
+    pendingTurn: null,
+    failedTurn: null,
+  };
+}
+
+function loadSession(ui: PackUi): Session {
+  const rc = ui.reception;
+  const OPENING = openingSession(rc);
+  try {
+    const raw = localStorage.getItem(storageKey(ui.storagePrefix)) ?? localStorage.getItem(legacyStorageKey(ui.storagePrefix));
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<Session> & {
+        angela?: LegacyAngela;
+        stage?: string;
+        draft?: Partial<Draft> & { desire?: string };
+      };
+      if (Array.isArray(parsed.messages) && parsed.messages.length > 0 && parsed.draft) {
+        const { angela, stage: _stage, ...rest } = parsed;
+        const draft: Draft = {
+          guestName: parsed.draft.guestName ?? "",
+          hat: parsed.draft.hat ?? null,
+          identity: parsed.draft.identity ?? null,
+          outfit: parsed.draft.outfit ?? "",
+          gear: parsed.draft.gear ?? [],
+          gearExcluded: parsed.draft.gearExcluded ?? [],
+          desireThreads: parsed.draft.desireThreads ?? [],
+          // 旧版一句话欲望只作兼容迁入，服务端转成悬置线索。
+          desire: parsed.draft.desire ?? "",
+          desireResolved: false,
+        };
+        return {
+          ...OPENING,
+          ...rest,
+          draft,
+          // 上一版留下的空选项补齐，回到接待菜单就在。
+          choices:
+            Array.isArray(rest.choices) && rest.choices.length > 0
+              ? rest.choices
+              : rc.fallbackChoices,
+          legacyAngela: rest.legacyAngela ?? angela,
+        };
+      }
+    }
+  } catch {
+    /* fall through */
+  }
+  return OPENING;
+}
+
+/** 单条消息：memo 化，打字与新消息追加时已渲染的不重排。 */
+const MessageView = memo(function MessageView({
+  message,
+  latest,
+  index,
+  speakerName,
+}: {
+  message: Message;
+  latest: boolean;
+  index: number;
+  speakerName: string;
+}) {
+  if (message.role === "angela") {
+    return (
+      <div className={`scroll-mt-6 ${latest ? "fade-up" : ""}`} data-message-index={index}>
+        <p className="text-[11px] font-bold tracking-[0.35em] text-[var(--rc-accent)]">{speakerName}</p>
+        {message.text.split(/\n\s*\n/).map((para, pi) => (
+          <p key={pi} className="mt-2 font-serif text-[16px] leading-[1.95]">
+            {para.trim()}
+          </p>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className="flex scroll-mt-6 justify-end" data-message-index={index}>
+      <p className="max-w-[85%] rounded-2xl rounded-br-sm bg-[var(--rc-bubble)] px-4 py-2.5 font-serif text-[15px] leading-relaxed">
+        {message.text}
+      </p>
+    </div>
+  );
+});
+
+/* 纯白的 Welcome Center 与甜水镇的黄昏是两个世界：
+   接待页整体换成明亮的米白基调，她的形象与空间都按档案走。 */
+export function ReceptionView({
+  ui,
+  packId,
+  onBack,
+  onDone,
+}: {
+  ui: PackUi;
+  packId: string;
+  onBack: () => void;
+  onDone: (id: string) => void;
+}) {
+  const rc = ui.reception;
+  const heroUrl = packAssetUrl(packId, rc.heroAsset);
+  const queryClient = useQueryClient();
+  const [session, setSession] = useState<Session>(() => loadSession(ui));
+  const [input, setInput] = useState("");
+  const [error, setError] = useState("");
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const resumedTurnRef = useRef<string | null>(null);
+  // 长聊只渲染最近一窗消息，向上翻分段补更早的并保持阅读位置；
+  // 发送给服务端的历史本就只带最近 24 条。
+  const [visibleCount, setVisibleCount] = useState(30);
+  const topSentinelRef = useRef<HTMLDivElement>(null);
+  const positionedRef = useRef(false);
+  const prevMessageCountRef = useRef(0);
+  const scrollArmedRef = useRef(false);
+  // 滚动容器是 SDK 根元素而非 window：锚定补页前第一条可见消息。
+  const prependAnchorRef = useRef<{ index: number; top: number } | null>(null);
+
+  const { messages, draft, choices, ready } = session;
+  const failed = session.failedTurn ?? null;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(storageKey(ui.storagePrefix), JSON.stringify(session));
+      localStorage.removeItem(legacyStorageKey(ui.storagePrefix));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [session]);
+
+  // 打开直接定位到最新一句（瞬时）；提交后滚到底，看自己的话与
+  // 「她正在回应」；她的回复落下时不滚到底——定位到这一轮的
+  // 开头（自己的话在上、回复紧随其下）从头读，长回复的开头
+  // 不被跳过，回复短时滚动自然钳在底部、选项同屏。向上补更早
+  // 消息不打扰阅读位置。滚到底的锚点在页面最末（输入栏之后）：
+  // 最新一句与等待提示完整露在贴底输入栏上方，不被压住半截。
+  // 提交后键盘收起、选项区收起会在滚动途中改页面高度，平滑
+  // 滚动可能差一截停下——稍后检查，只差一截时补齐，用户已
+  // 翻远则不打扰。
+  useEffect(() => {
+    if (!positionedRef.current) {
+      positionedRef.current = true;
+      prevMessageCountRef.current = messages.length;
+      const raf = requestAnimationFrame(() =>
+        bottomRef.current?.scrollIntoView({ block: "end" }),
+      );
+      return () => cancelAnimationFrame(raf);
+    }
+    const prevCount = prevMessageCountRef.current;
+    if (
+      messages.length === prevCount &&
+      !session.pendingTurn &&
+      !failed &&
+      !error
+    ) {
+      return;
+    }
+    prevMessageCountRef.current = messages.length;
+    const last = messages[messages.length - 1];
+    if (messages.length > prevCount && last?.role === "angela") {
+      // 回复到达：上一条是自己的话就以它为锚，语境与回复开头
+      // 同屏；没有就锚回复本身。
+      const anchorIndex =
+        messages.length >= 2 && messages[messages.length - 2]?.role === "guest"
+          ? messages.length - 2
+          : messages.length - 1;
+      document
+        .querySelector(`[data-message-index="${anchorIndex}"]`)
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    const settle = setTimeout(() => {
+      const el = bottomRef.current;
+      if (!el) return;
+      const gap = el.getBoundingClientRect().bottom - window.innerHeight;
+      if (gap > 1 && gap < 480) el.scrollIntoView({ block: "end" });
+    }, 550);
+    return () => clearTimeout(settle);
+  }, [messages.length, session.pendingTurn, failed, error]);
+
+  const hiddenCount = Math.max(0, messages.length - visibleCount);
+  function showEarlier() {
+    if (hiddenCount <= 0) return;
+    const el = document.querySelector(`[data-message-index="${hiddenCount}"]`);
+    prependAnchorRef.current = el
+      ? { index: hiddenCount, top: el.getBoundingClientRect().top }
+      : null;
+    setVisibleCount((n) => n + 30);
+  }
+  useEffect(() => {
+    const anchor = prependAnchorRef.current;
+    if (!anchor) return;
+    prependAnchorRef.current = null;
+    const el = document.querySelector(`[data-message-index="${anchor.index}"]`);
+    if (!el) return;
+    const delta = el.getBoundingClientRect().top - anchor.top;
+    if (Math.abs(delta) < 1) return;
+    let node: Element | null = el.parentElement;
+    while (node) {
+      const style = getComputedStyle(node);
+      if (
+        (style.overflowY === "auto" || style.overflowY === "scroll") &&
+        node.scrollHeight > node.clientHeight
+      ) {
+        node.scrollTop += delta;
+        return;
+      }
+      node = node.parentElement;
+    }
+    window.scrollBy(0, delta);
+  }, [visibleCount]);
+
+  useEffect(() => {
+    const arm = () => {
+      scrollArmedRef.current = true;
+    };
+    window.addEventListener("scroll", arm, { passive: true, capture: true });
+    return () => window.removeEventListener("scroll", arm, { capture: true });
+  }, []);
+  useEffect(() => {
+    const sentinel = topSentinelRef.current;
+    if (!sentinel || hiddenCount <= 0) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting) && scrollArmedRef.current) {
+          showEarlier();
+        }
+      },
+      { rootMargin: "600px 0px 0px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hiddenCount]);
+
+  type TurnVars = PendingTurn & { history: Message[] };
+  const turn = useMutation({
+    mutationFn: (vars: TurnVars) =>
+      api.receptionTurn({
+        message: vars.message,
+        // 只带最近一窗对话；更早的上下文在服务端记忆与欲望线索里。
+        history: vars.history.slice(-24).map((m) => ({ role: m.role, text: m.text.slice(0, 1500) })),
+        turnCount: vars.turnCount,
+        turnId: vars.turnId,
+        draft,
+        sessionId: session.sessionId,
+        legacyAngela: session.sessionId ? undefined : session.legacyAngela,
+      }),
+    onSuccess: (data, vars) => {
+      setError("");
+      setSession((s) =>
+        // 会话已重新开始时，旧轮次的结果不再落进新对话。
+        s.pendingTurn?.turnId !== vars.turnId
+          ? s
+          : {
+              ...s,
+              messages: [...s.messages, { role: "angela", text: data.reply }],
+              draft: data.draft,
+              sessionId: data.sessionId,
+              legacyAngela: undefined,
+              choices: data.choices,
+              ready: data.readyToBoard,
+              impression: data.impression,
+              pendingTurn: null,
+              failedTurn: null,
+            },
+      );
+    },
+    onError: (e, vars) => {
+      const message = friendlyError(e, rc.turnError);
+      setSession((s) =>
+        s.pendingTurn?.turnId !== vars.turnId
+          ? s
+          : {
+              ...s,
+              pendingTurn: null,
+              failedTurn: {
+                message: vars.message,
+                turnCount: vars.turnCount,
+                turnId: vars.turnId,
+                error: message,
+              },
+            },
+      );
+    },
+  });
+
+  const waiting = turn.isPending || Boolean(session.pendingTurn);
+
+  /** 恢复/重试时，历史是这句话之前的那段对话。 */
+  function historyBefore(message: string): Message[] {
+    const last = messages[messages.length - 1];
+    return last?.role === "guest" && last.text === message ? messages.slice(0, -1) : messages;
+  }
+
+  // 发送后离开页面再回来：待处理轮次还在，自动带同一 turnId 续上——
+  // 她若已说完，结果原样呈现；还在生成，就继续等她说完。
+  useEffect(() => {
+    const pending = session.pendingTurn;
+    if (!pending || resumedTurnRef.current === pending.turnId) return;
+    resumedTurnRef.current = pending.turnId;
+    turn.mutate({ ...pending, history: historyBefore(pending.message) });
+    // 只在进入页面时恢复一次。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const board = useMutation({
+    mutationFn: () =>
+      api.startJourney({
+        guestName: draft.guestName,
+        hat: draft.hat ?? "white",
+        identity: draft.identity ?? "gunslinger",
+        outfit: draft.outfit,
+        gear: draft.gear,
+        gearExcluded: draft.gearExcluded,
+        desireThreads: draft.desireThreads,
+        receptionSessionId: session.sessionId,
+        // 旧会话未经新一轮对话直接登车时的一次性兼容。
+        angelaAffinity: session.sessionId ? undefined : session.legacyAngela?.affinity,
+        angelaDeviation: session.sessionId ? undefined : session.legacyAngela?.deviation,
+        angelaTier: session.sessionId ? undefined : session.legacyAngela?.tier,
+        receptionMemories: session.sessionId ? [] : (session.legacyAngela?.memories ?? []),
+      }),
+    onSuccess: (detail) => {
+      try {
+        localStorage.removeItem(storageKey(ui.storagePrefix));
+        localStorage.removeItem(legacyStorageKey(ui.storagePrefix));
+      } catch {
+        /* ignore */
+      }
+      queryClient.setQueryData(["journey", detail.journey.id], detail);
+      void queryClient.invalidateQueries({ queryKey: ["home"] });
+      onDone(detail.journey.id);
+    },
+    onError: (e) =>
+      setError(friendlyError(e, rc.boardError)),
+  });
+
+  function send(message: string) {
+    const trimmed = message.trim();
+    if (!trimmed || waiting || board.isPending) return;
+    setError("");
+    setInput("");
+    const pending: PendingTurn = {
+      message: trimmed,
+      turnCount: messages.length,
+      turnId: newTurnId(),
+    };
+    // 气泡与待处理轮次一起持久化：离开页面再回来，能看到她正在
+    // 回应，结果完成后落回这段对话，不必重输。
+    setSession((s) => ({
+      ...s,
+      ready: false,
+      messages: [...s.messages, { role: "guest", text: trimmed }],
+      pendingTurn: pending,
+      failedTurn: null,
+    }));
+    turn.mutate({ ...pending, history: messages });
+  }
+
+  function retryFailed() {
+    if (!failed || waiting || board.isPending) return;
+    setError("");
+    const pending: PendingTurn = {
+      message: failed.message,
+      turnCount: failed.turnCount,
+      turnId: failed.turnId,
+    };
+    setSession((s) => ({ ...s, pendingTurn: pending, failedTurn: null }));
+    turn.mutate({ ...pending, history: historyBefore(failed.message) });
+  }
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!input.trim()) {
+      setError(rc.emptyInputError);
+      return;
+    }
+    send(input);
+  }
+
+  function resetReception() {
+    setSession(openingSession(rc));
+    setError("");
+    setInput("");
+    setVisibleCount(30);
+  }
+
+  return (
+    <main
+      className="min-h-screen bg-[var(--rc-bg)] text-[var(--rc-ink)]"
+      style={{
+        "--rc-bg": rc.palette.bg,
+        "--rc-ink": rc.palette.ink,
+        "--rc-dim": rc.palette.dim,
+        "--rc-accent": rc.palette.accent,
+        "--rc-border": rc.palette.border,
+        "--rc-bubble": rc.palette.bubble,
+        "--rc-blood": rc.palette.blood,
+        "--rc-on-accent": rc.palette.onAccent,
+      } as CSSProperties}
+    >
+      <div className="mx-auto w-full max-w-3xl px-5 sm:px-8">
+        {/* 顶栏 */}
+        <div className="flex items-center justify-between gap-3 pt-5">
+          <button
+            type="button"
+            onClick={onBack}
+            className="shrink-0 text-sm text-[var(--rc-dim)] transition-colors hover:text-[var(--rc-ink)]"
+          >
+            {ui.backLabel}
+          </button>
+          <p className="text-[11px] tracking-[0.35em] text-[var(--rc-dim)]">{rc.wordmark}</p>
+          <button
+            type="button"
+            onClick={resetReception}
+            className="shrink-0 text-sm text-[var(--rc-dim)] transition-colors hover:text-[var(--rc-ink)]"
+          >
+            重新开始
+          </button>
+        </div>
+
+        {/* 场景图由 pack 素材给出；无素材的 pack 不渲染图，接待照常进行 */}
+        {heroUrl && (
+          <div className="relative mt-4 overflow-hidden rounded-[var(--radius)]">
+            <img
+              src={heroUrl}
+              alt={rc.heroAlt}
+              className="aspect-[16/7] w-full object-cover object-[center_30%] sm:aspect-[16/6]"
+            />
+          </div>
+        )}
+
+        {/* 对话：只渲染最近一窗，更早的向上翻分段补入 */}
+        <div className="mx-auto mt-9 max-w-2xl space-y-7">
+          <div ref={topSentinelRef} aria-hidden="true" />
+          {hiddenCount > 0 && (
+            <div className="-mt-4 text-center">
+              <button
+                type="button"
+                onClick={showEarlier}
+                className="rounded-full border border-dashed border-[var(--rc-border)] px-5 py-2 text-[13px] text-[var(--rc-dim)] transition-colors hover:border-[var(--rc-accent)] hover:text-[var(--rc-ink)]"
+              >
+                更早的对话（还有 {hiddenCount} 条，向上翻或点这里）
+              </button>
+            </div>
+          )}
+          {messages.slice(-visibleCount).map((m, i, visible) => (
+            <MessageView
+              key={hiddenCount + i}
+              message={m}
+              latest={i === visible.length - 1}
+              index={hiddenCount + i}
+              speakerName={rc.speakerName}
+            />
+          ))}
+
+          {waiting && (
+            <p role="status" className="font-serif text-base text-[var(--rc-dim)]">
+              {rc.waitingLine}
+              <span className="pulse-dot"> · </span>
+              <span className="pulse-dot" style={{ animationDelay: "0.2s" }}>· </span>
+              <span className="pulse-dot" style={{ animationDelay: "0.4s" }}>·</span>
+            </p>
+          )}
+        </div>
+
+        {(error || failed) && (
+          <div role="status" className="mx-auto mt-6 max-w-2xl text-sm text-[var(--rc-blood)]">
+            <p>{error || failed?.error}</p>
+            {failed && (
+              <button
+                type="button"
+                disabled={waiting}
+                onClick={retryFailed}
+                className="mt-2 rounded-full border border-[var(--rc-border)] px-4 py-1.5 text-sm text-[var(--rc-ink)] disabled:opacity-50"
+              >
+                {waiting ? "她正在听…" : "再说一次"}
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* 你可以这样回应——也可以停留、拒绝、走第三条路 */}
+        {!waiting && choices.length > 0 && (
+          <div className="mx-auto mt-8 grid max-w-2xl gap-2.5 sm:grid-cols-2">
+            {choices.map((choice) => (
+              <button
+                key={choice}
+                type="button"
+                onClick={() => send(choice)}
+                className="rounded-[var(--radius)] border border-transparent bg-white/70 px-5 py-3.5 text-left font-serif text-[15px] leading-relaxed shadow-[0_1px_0_rgba(138,122,95,0.15)] transition-colors hover:border-[var(--rc-accent)]/50 hover:bg-white"
+              >
+                {choice}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* 登车是转场邀请；输入框始终在，停留与拒绝永远有效 */}
+        <div
+          className="sticky bottom-0 -mx-5 mt-8 px-5 pb-safe pt-6 sm:-mx-8 sm:px-8"
+          style={{ background: `linear-gradient(to top, ${rc.palette.bg}, ${rc.palette.bg}f2, transparent)` }}
+        >
+          <div className="mx-auto max-w-2xl pb-4">
+            {ready && (
+              <div className="mb-3 flex flex-col gap-2 sm:flex-row">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError("");
+                    board.mutate();
+                  }}
+                  disabled={board.isPending}
+                  className="flex-1 rounded-full bg-[var(--rc-accent)] px-5 py-3.5 font-serif text-base font-bold text-[var(--rc-on-accent)] transition-opacity hover:opacity-90 disabled:opacity-60"
+                >
+                  {board.isPending ? rc.boardingLabel : rc.boardLabel}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => send(rc.stayMessage)}
+                  disabled={board.isPending || waiting}
+                  className="rounded-full border border-[var(--rc-border)] px-5 py-3.5 font-serif text-base transition-colors hover:border-[var(--rc-accent)] disabled:opacity-60"
+                >
+                  {rc.stayLabel}
+                </button>
+              </div>
+            )}
+            <form onSubmit={onSubmit} className="flex gap-2">
+              <label htmlFor="reception-input" className="sr-only">
+                {rc.inputLabel}
+              </label>
+              <input
+                id="reception-input"
+                {...FIELDS.receptionTurn.message}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                disabled={waiting || board.isPending}
+                placeholder={waiting ? rc.inputWaitingPlaceholder : rc.inputPlaceholder}
+                className="min-w-0 flex-1 rounded-full border border-[var(--rc-border)] bg-white/80 px-5 py-3 outline-none transition-colors focus:border-[var(--rc-accent)] disabled:opacity-60"
+              />
+              <button
+                type="submit"
+                disabled={waiting || board.isPending}
+                className="shrink-0 rounded-full bg-[var(--rc-accent)] px-6 py-3 font-serif font-bold text-[var(--rc-on-accent)] transition-opacity hover:opacity-90 disabled:opacity-50"
+              >
+                说出口
+              </button>
+            </form>
+          </div>
+        </div>
+
+        {/* 页面最末的滚动锚点：滚到这里才是真正拉到底 */}
+        <div ref={bottomRef} aria-hidden="true" />
+      </div>
+    </main>
+  );
+}

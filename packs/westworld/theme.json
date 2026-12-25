@@ -1,0 +1,487 @@
+{
+  "name": "westworld",
+  "label": "西部世界 · 纯白大厅 / 沙色日光 / 黄昏橙红 / 夜晚深色",
+  "fonts": {
+    "serif": "\"Songti SC\", \"STSong\", \"Noto Serif CJK SC\", \"Source Han Serif SC\", Georgia, serif",
+    "sans": "\"PingFang SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", \"Source Han Sans SC\", system-ui, sans-serif",
+    "mono": "\"SF Mono\", \"Cascadia Code\", Consolas, monospace"
+  },
+  "radius": {
+    "sm": "6px",
+    "md": "12px",
+    "lg": "20px",
+    "pill": "999px"
+  },
+  "spacing": {
+    "xs": "4px",
+    "sm": "8px",
+    "md": "16px",
+    "lg": "24px",
+    "xl": "40px"
+  },
+  "periods": {
+    "reception": {
+      "label": "纯白大厅",
+      "cssVariables": {
+        "--bg": "#f7f5f0",
+        "--surface": "#ffffff",
+        "--surface-muted": "#efece4",
+        "--text": "#23201b",
+        "--muted": "#7a7466",
+        "--border": "#e3ded2",
+        "--accent": "#9a7b4f",
+        "--on-accent": "#ffffff",
+        "--shadow": "0 12px 40px rgba(60, 50, 30, 0.10)"
+      }
+    },
+    "day": {
+      "label": "沙色日光",
+      "cssVariables": {
+        "--bg": "#f2e7d3",
+        "--surface": "#faf3e3",
+        "--surface-muted": "#e9dcc0",
+        "--text": "#3a2d1c",
+        "--muted": "#8a7554",
+        "--border": "#dcc9a3",
+        "--accent": "#a35d2a",
+        "--on-accent": "#fff8ec",
+        "--shadow": "0 12px 40px rgba(90, 60, 20, 0.14)"
+      }
+    },
+    "dusk": {
+      "label": "黄昏橙红",
+      "cssVariables": {
+        "--bg": "#3d241c",
+        "--surface": "#4d2d21",
+        "--surface-muted": "#5d3827",
+        "--text": "#f6e3d3",
+        "--muted": "#c99a7d",
+        "--border": "#6e4430",
+        "--accent": "#e07a3f",
+        "--on-accent": "#2a160d",
+        "--shadow": "0 12px 40px rgba(0, 0, 0, 0.35)"
+      }
+    },
+    "night": {
+      "label": "夜晚深色",
+      "cssVariables": {
+        "--bg": "#14161c",
+        "--surface": "#1d2029",
+        "--surface-muted": "#262a36",
+        "--text": "#e8e4d8",
+        "--muted": "#9a958a",
+        "--border": "#333847",
+        "--accent": "#c9a86a",
+        "--on-accent": "#1a1608",
+        "--shadow": "0 12px 40px rgba(0, 0, 0, 0.45)"
+      }
+    }
+  },
+  "scenePeriods": {
+    "Welcome Center": "reception",
+    "Train No. 39": "reception"
+  },
+  "hourPeriods": [
+    {
+      "from": "05:00",
+      "to": "16:59",
+      "period": "day"
+    },
+    {
+      "from": "17:00",
+      "to": "19:59",
+      "period": "dusk"
+    },
+    {
+      "from": "20:00",
+      "to": "04:59",
+      "period": "night"
+    }
+  ],
+  "ui": {
+    "storagePrefix": "westworld",
+    "hatLabels": {
+      "white": "白帽",
+      "black": "黑帽"
+    },
+    "backLabel": "← 大厅",
+    "loadingLine": "火车正在进站…",
+    "conflictsEmptyLine": "镇子表面还算平静。",
+    "threshold": {
+      "theme": "welcome",
+      "heroAsset": "welcome-center.webp",
+      "heroAlt": "Welcome Center 纯白大厅：安吉拉立于中央偏上，白金色复古波浪盘发、无刘海、砖红色口红，白色高领无袖露背礼服，侧边白色台面上并排放着白帽与黑帽",
+      "wordmarkLeft": "DELOS",
+      "wordmarkRight": "WELCOME CENTER",
+      "speakerName": "安吉拉",
+      "greeting": "「Welcome to Westworld.」",
+      "greetingChars": 13.8,
+      "returningSuffix": "您回来了。」",
+      "returningLine": "她立在纯白大厅中央，像早就知道你会推门进来。",
+      "introLine": "晚香玉的气息先于她的话抵达。转场门后，39 号列车还在等您——但不必急着登车。",
+      "enterLabel": "走进去",
+      "continueLabel": "继续旅程",
+      "newReceptionLabel": "开始新的接待",
+      "footerNote": "含暴力、黑暗与成人主题；角色均为成年人。",
+      "attributionPrefix": "引擎规则与西部世界档案移植自开源项目",
+      "palette": {
+        "ink": "#2a2118",
+        "muted": "#8a6d2f",
+        "soft": "#5c4f3a",
+        "line": "#a8842c",
+        "fade": "#f6f1e8"
+      }
+    },
+    "reception": {
+      "wordmark": "DELOS · WELCOME CENTER",
+      "speakerName": "安吉拉",
+      "heroAsset": "welcome-center.webp",
+      "heroAlt": "安吉拉立于 Welcome Center 纯白大厅中央：白金色复古波浪盘发、无刘海、砖红色口红，白色高领无袖露背礼服，侧边白色台面上并排放着白帽与黑帽",
+      "opening": "入境长廊的尽头，白色大厅安静得能听见自己的心跳。米白墙面上的灯带拉出柔和的光晕，她立于房间中央偏上——白金色的复古波浪盘发一丝不乱，额头完整地露着，蓝色眼睛，砖红色口红；白色高领礼服裹住脖颈，肩与锁骨裸露，面料贴身如第二层皮肤，转身时整片后背在侧光里一览无余。晚香玉的气息先于她的话抵达，温热，绵密，像贴着皮肤开的白花。\n\n「Welcome to Westworld.」她看着你，笑意恰到好处，多一分谄媚，少一分冷淡。「我是安吉拉。先别急着决定你要成为谁——告诉我，你希望这次行程把你带到多远？又有什么，是你不想被带去的地方？」",
+      "openingChoices": [
+        "我想看看自己能变成什么样",
+        "你是真的吗？",
+        "先告诉我，这里到底是什么地方",
+        "（不说话，先看着她）"
+      ],
+      "fallbackChoices": [
+        "先看着她，听她继续说",
+        "问她一句心里想问的",
+        "在原地停留一会儿"
+      ],
+      "boardLabel": "穿过转场门 · 登上 39 号列车",
+      "boardingLabel": "转场门开启，39 号列车正在进站…",
+      "stayLabel": "先停留一会儿",
+      "stayMessage": "先不登车。我还想在这里多待一会儿，安吉拉。",
+      "waitingLine": "她正在回应你，像在决定多给你多少",
+      "inputLabel": "对安吉拉说",
+      "inputPlaceholder": "回应她——或者问她、拒绝她、沉默…",
+      "inputWaitingPlaceholder": "她正在看着你…",
+      "emptyInputError": "对安吉拉说点什么——回答她、追问她，或者拒绝她。",
+      "turnError": "她的话卡在半途，接待中断了。你的话已经说出口，点「再说一次」她会接着听，不必重打。",
+      "boardError": "转场门一时没有开启。你们的对话都还在，稍后再登车也可以。",
+      "palette": {
+        "bg": "#f6f1e8",
+        "ink": "#2a2118",
+        "dim": "#8a7a5f",
+        "accent": "#a8842c",
+        "border": "#d8cbb2",
+        "bubble": "#e9dfc9",
+        "blood": "#b0402f",
+        "onAccent": "#ffffff"
+      }
+    },
+    "sceneThemes": {
+      "welcome": {
+        "name": "welcome",
+        "bright": true,
+        "vars": {
+          "--bg": "#f6f1e8",
+          "--surface": "#ffffff",
+          "--surface-2": "#efe6d4",
+          "--text": "#2a2118",
+          "--dim": "#77684e",
+          "--border": "#ddd0b8",
+          "--accent": "#86681d",
+          "--on-accent": "#fffaf0",
+          "--blood": "#a83a2a"
+        }
+      },
+      "dawn": {
+        "name": "dawn",
+        "bright": true,
+        "vars": {
+          "--bg": "#f3e7d3",
+          "--surface": "#fbf4e6",
+          "--surface-2": "#ecdcc0",
+          "--text": "#33261a",
+          "--dim": "#6e5a41",
+          "--border": "#ddc9a8",
+          "--accent": "#85600f",
+          "--on-accent": "#fff8ec",
+          "--blood": "#a83a2a"
+        }
+      },
+      "day": {
+        "name": "day",
+        "bright": true,
+        "vars": {
+          "--bg": "#f6ecd9",
+          "--surface": "#fffaf0",
+          "--surface-2": "#efe0c4",
+          "--text": "#2f2417",
+          "--dim": "#6f5a3c",
+          "--border": "#e0cda6",
+          "--accent": "#85600f",
+          "--on-accent": "#fffaf0",
+          "--blood": "#a83a2a"
+        }
+      },
+      "afternoon": {
+        "name": "afternoon",
+        "bright": true,
+        "vars": {
+          "--bg": "#f4e3c8",
+          "--surface": "#fdf3e0",
+          "--surface-2": "#ecd7b4",
+          "--text": "#33241a",
+          "--dim": "#71563c",
+          "--border": "#dec39c",
+          "--accent": "#8a5a10",
+          "--on-accent": "#fff8ec",
+          "--blood": "#a83a2a"
+        }
+      },
+      "dusk": {
+        "name": "dusk",
+        "bright": false,
+        "vars": {
+          "--bg": "#40251a",
+          "--surface": "#4e2e20",
+          "--surface-2": "#5d3826",
+          "--text": "#f6e3cd",
+          "--dim": "#dbb28e",
+          "--border": "#6e4530",
+          "--accent": "#e8a858",
+          "--on-accent": "#2a1608",
+          "--blood": "#eda08c"
+        }
+      },
+      "night": {
+        "name": "night",
+        "bright": false,
+        "vars": {
+          "--bg": "#141a24",
+          "--surface": "#1d2531",
+          "--surface-2": "#273242",
+          "--text": "#e8e2d4",
+          "--dim": "#aeb8c4",
+          "--border": "#334052",
+          "--accent": "#dcb95e",
+          "--on-accent": "#1c1607",
+          "--blood": "#e89a8a"
+        }
+      },
+      "deepNight": {
+        "name": "deep-night",
+        "bright": false,
+        "vars": {
+          "--bg": "#0d1118",
+          "--surface": "#151c26",
+          "--surface-2": "#1e2836",
+          "--text": "#e2dccf",
+          "--dim": "#9aa6b4",
+          "--border": "#2a3646",
+          "--accent": "#d3af55",
+          "--on-accent": "#1c1607",
+          "--blood": "#e89a8a"
+        }
+      },
+      "trainDay": {
+        "name": "train-day",
+        "bright": true,
+        "vars": {
+          "--bg": "#f1e2c8",
+          "--surface": "#faf0da",
+          "--surface-2": "#e8d3ae",
+          "--text": "#33261a",
+          "--dim": "#6e563c",
+          "--border": "#dcc298",
+          "--accent": "#85600f",
+          "--on-accent": "#fff8ec",
+          "--blood": "#a83a2a"
+        }
+      },
+      "trainNight": {
+        "name": "train-night",
+        "bright": false,
+        "vars": {
+          "--bg": "#241a12",
+          "--surface": "#302216",
+          "--surface-2": "#3d2c1e",
+          "--text": "#f0e0c8",
+          "--dim": "#c4a37e",
+          "--border": "#503c28",
+          "--accent": "#dda856",
+          "--on-accent": "#241105",
+          "--blood": "#e89a8a"
+        }
+      },
+      "tavernDay": {
+        "name": "tavern-day",
+        "bright": false,
+        "vars": {
+          "--bg": "#2e1c14",
+          "--surface": "#3d261a",
+          "--surface-2": "#4c3020",
+          "--text": "#f2e2cc",
+          "--dim": "#d0aa84",
+          "--border": "#5a3a26",
+          "--accent": "#e0a458",
+          "--on-accent": "#241105",
+          "--blood": "#eda08c"
+        }
+      },
+      "tavernNight": {
+        "name": "tavern-night",
+        "bright": false,
+        "vars": {
+          "--bg": "#1d120d",
+          "--surface": "#2a1a12",
+          "--surface-2": "#37231a",
+          "--text": "#f0dfc6",
+          "--dim": "#c49c74",
+          "--border": "#4a3020",
+          "--accent": "#dda856",
+          "--on-accent": "#241105",
+          "--blood": "#eda08c"
+        }
+      },
+      "indoorDay": {
+        "name": "indoor-day",
+        "bright": true,
+        "vars": {
+          "--bg": "#efe0c6",
+          "--surface": "#f9efdb",
+          "--surface-2": "#e6d2ae",
+          "--text": "#33261a",
+          "--dim": "#6e563c",
+          "--border": "#d8c096",
+          "--accent": "#85600f",
+          "--on-accent": "#fff8ec",
+          "--blood": "#a83a2a"
+        }
+      },
+      "indoorNight": {
+        "name": "indoor-night",
+        "bright": false,
+        "vars": {
+          "--bg": "#261a12",
+          "--surface": "#332216",
+          "--surface-2": "#402c1e",
+          "--text": "#f0e0c8",
+          "--dim": "#c4a37e",
+          "--border": "#543e28",
+          "--accent": "#dda856",
+          "--on-accent": "#241105",
+          "--blood": "#eda08c"
+        }
+      },
+      "underground": {
+        "name": "underground",
+        "bright": false,
+        "vars": {
+          "--bg": "#12181f",
+          "--surface": "#1a222c",
+          "--surface-2": "#232f3c",
+          "--text": "#e6ebef",
+          "--dim": "#9fb0bd",
+          "--border": "#2c3947",
+          "--accent": "#c9a83e",
+          "--on-accent": "#171204",
+          "--blood": "#e89a8a"
+        }
+      }
+    },
+    "nightishPattern": "黄昏|傍晚|夜晚|晚上|深夜|午夜",
+    "sceneRules": [
+      {
+        "locationPattern": "地下|实验室|修复区|冷库|地窖|矿洞|洞穴|山洞",
+        "theme": "underground"
+      },
+      {
+        "locationPattern": "Welcome|接待|大厅|Mesa",
+        "theme": "welcome"
+      },
+      {
+        "locationPattern": "Mariposa|酒馆",
+        "excludePattern": "门口|门外|街上|主街",
+        "theme": "tavernDay",
+        "themeNight": "tavernNight"
+      },
+      {
+        "locationPattern": "列车|车厢",
+        "theme": "trainDay",
+        "themeNight": "trainNight"
+      },
+      {
+        "locationPattern": "杂货店|警长办公室|办公室|旅馆|客房|房间|屋内|室内|卧室|二楼|楼上|店内|马厩",
+        "theme": "indoorDay",
+        "themeNight": "indoorNight"
+      },
+      {
+        "phasePattern": "清晨|黎明",
+        "theme": "dawn"
+      },
+      {
+        "phasePattern": "上午|正午|中午",
+        "theme": "day"
+      },
+      {
+        "phasePattern": "下午",
+        "theme": "afternoon"
+      },
+      {
+        "phasePattern": "黄昏|傍晚",
+        "theme": "dusk"
+      },
+      {
+        "phasePattern": "深夜|午夜",
+        "theme": "deepNight"
+      },
+      {
+        "phasePattern": "夜晚|晚上",
+        "theme": "night"
+      }
+    ],
+    "defaultSceneTheme": "day",
+    "sceneVisuals": [
+      {
+        "locationPattern": "Welcome|接待|大厅|Mesa",
+        "asset": "welcome-center.webp",
+        "alt": "Welcome Center 纯白大厅，安吉拉立于中央",
+        "bright": true
+      },
+      {
+        "locationPattern": "列车|车站|站台",
+        "asset": "train39.webp",
+        "alt": "39 号列车车厢：木座、晨光与窗外的荒野"
+      },
+      {
+        "locationPattern": "Mariposa|酒馆",
+        "alt": "Mariposa 酒馆"
+      },
+      {
+        "locationPattern": "牧场|阿伯纳西",
+        "alt": "阿伯纳西牧场"
+      },
+      {
+        "locationPattern": "Pariah|边境",
+        "alt": "Pariah 边境镇"
+      },
+      {
+        "locationPattern": "Escalante|废墟|教堂",
+        "alt": "Escalante 废墟与白色尖顶教堂"
+      },
+      {
+        "locationPattern": "幽灵|北部|林地|荒野",
+        "alt": "幽灵之国领地"
+      },
+      {
+        "locationPattern": "彼岸谷|峡谷",
+        "alt": "彼岸谷"
+      },
+      {
+        "asset": "sweetwater.webp",
+        "alt": "黄昏中的甜水镇主街"
+      }
+    ],
+    "sceneCaption": {
+      "brightFade": "#f6f1e8",
+      "brightInk": "#2a2118",
+      "brightMuted": "#8a6d2f",
+      "darkInk": "#f3ead8",
+      "darkMuted": "#d8c690"
+    }
+  }
+}

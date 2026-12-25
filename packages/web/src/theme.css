@@ -1,0 +1,117 @@
+/* 字体只用本地系统栈：自托管不依赖外部网络拉字体（开源发布卫生）。
+   本机装有 Noto Serif SC 时优先用它，否则 Songti/思源宋体回退。 */
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+  --font-serif: "Noto Serif SC", "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", Georgia, serif;
+  --font-sans: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+/* 默认变量只是兜底：实际配色由场景/时间主题驱动（App.tsx sceneTheme），
+   Welcome Center 纯白、白天日光、黄昏橙红、夜晚与酒馆内部才深。 */
+:root {
+  color-scheme: dark;
+  --bg: #0b0908;
+  --surface: #171310;
+  --surface-2: #221b15;
+  --text: #ece3d2;
+  --dim: #a2937c;
+  --border: #2e2719;
+  --accent: #c9a227;
+  --on-accent: #171204;
+  --blood: #c4503f;
+  --radius: 12px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+  }
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.25rem;
+  }
+}
+
+/* 首页问候整句一行：字号按字数（--greeting-chars）流式缩放，
+   名字再长也只是字略小，不把「了。」挤到第二行。系数留 5% 边距：
+   全角引号与衬线大写字母的实际宽度比估值宽，贴边会被屏幕切掉。 */
+.greeting-title {
+  font-size: clamp(1.25rem, calc((100vw - 2.5rem) / var(--greeting-chars, 10) * 0.95), 2.25rem);
+}
+@media (min-width: 640px) {
+  .greeting-title {
+    font-size: clamp(
+      1.25rem,
+      calc((min(100vw, 46rem) - 4rem) / var(--greeting-chars, 10) * 0.95),
+      3rem
+    );
+  }
+}
+
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.fade-up {
+  animation: fadeUp 0.7s ease both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fade-up { animation: none; }
+}
+
+@keyframes pulseDot {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 1; }
+}
+.pulse-dot {
+  animation: pulseDot 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pulse-dot { animation: none; }
+}
+
+/* 场景主题切换时颜色渐变：世界从白天走进黄昏，界面跟着慢慢暗下来。 */
+.scene-theme,
+.scene-theme * {
+  transition:
+    background-color 0.8s ease,
+    color 0.8s ease,
+    border-color 0.8s ease,
+    opacity 0.2s ease;
+}
+.scene-theme-bright {
+  color-scheme: light;
+}
+.scene-theme-dark {
+  color-scheme: dark;
+}
+@media (prefers-reduced-motion: reduce) {
+  .scene-theme,
+  .scene-theme * {
+    transition: none;
+  }
+}

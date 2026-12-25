@@ -1,0 +1,8 @@
+/* Standalone stand-in for tailwindcss-safe-area (the space SDK provides
+   the real utilities there). */
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}

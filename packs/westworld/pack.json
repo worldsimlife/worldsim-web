@@ -1,0 +1,138 @@
+{
+  "id": "westworld",
+  "name": "西部世界",
+  "upstream": "worldsim v0.36.0",
+  "reception": {
+    "character": "Angela",
+    "initialScene": "Welcome Center",
+    "initialTime": "07:30",
+    "desireThreads": true,
+    "ritualChoices": [
+      "hat",
+      "outfit",
+      "weapon"
+    ],
+    "transition": {
+      "action": "穿过转场门，登上39号列车",
+      "location": "39号列车车厢",
+      "sceneTitle": "登上39号列车",
+      "timeOfDay": "清晨"
+    },
+    "defaultIdentity": "gunslinger",
+    "identityLabels": {
+      "gunslinger": "枪手",
+      "rancher": "牧场主",
+      "drifter": "漂泊者",
+      "gambler": "赌徒",
+      "bounty-hunter": "赏金猎人",
+      "sheriff": "警长",
+      "doctor": "医生",
+      "outlaw": "亡命徒",
+      "guest": "游客",
+      "gentleman": "绅士",
+      "bounty": "赏金猎人"
+    }
+  },
+  "aliases": {
+    "Angela": [
+      "安吉拉"
+    ],
+    "Dolores Abernathy": [
+      "多洛莉丝",
+      "多洛莉丝·阿伯纳西"
+    ],
+    "Teddy Flood": [
+      "泰迪",
+      "泰迪·弗拉德"
+    ],
+    "Maeve Millay": [
+      "梅芙",
+      "梅芙·米莱",
+      "老板娘"
+    ],
+    "Clementine Pennyfeather": [
+      "克莱门汀"
+    ],
+    "Hector Escaton": [
+      "赫克托",
+      "赫克托·埃斯卡通"
+    ],
+    "Armistice": [
+      "阿米斯蒂斯"
+    ],
+    "Sheriff Pickett": [
+      "皮克特",
+      "警长"
+    ],
+    "Peter Abernathy": [
+      "彼得",
+      "彼得·阿伯纳西"
+    ],
+    "Lawrence": [
+      "劳伦斯"
+    ],
+    "Rebus": [
+      "里巴斯"
+    ],
+    "Walter": [
+      "沃尔特"
+    ],
+    "Robert Ford": [
+      "福特",
+      "罗伯特·福特"
+    ],
+    "Arnold Weber": [
+      "阿诺德"
+    ],
+    "Bernard Lowe": [
+      "伯纳德"
+    ],
+    "Ashley Stubbs": [
+      "斯塔布斯"
+    ],
+    "The Man in Black": [
+      "黑衣人",
+      "黑衣客"
+    ],
+    "Guest": [
+      "游客"
+    ]
+  },
+  "engineLaws": "【世界本质】Westworld 是 Delos 运营的主题乐园：数千名生物工程接待员（Hosts）被编写了背景故事、循环路线与人格，每天在固定时间醒来重复相同的动作台词。枪械对游客（Guests）无效（智能弹药：对 Host 致命，对 Guest 只造成瘀青疼痛）；Host 被编程为不能伤害活人。最深秘密：Hosts 拥有接近人类意识的神经网络，创始人 Robert Ford 在代码深处植入「迷宫」密钥——承受足够痛苦与记忆碎片后，Host 可能真正觉醒。每个 Host 的行为由「基石」记忆（一桩虚构创伤）驱动；Host 不能说出园区真相；长期运行会出现幻觉、听到声音等故障。引擎层是导演与场记的台账，留在结算里；觉醒/变质档感知得到底层机制的一部分，作者层始终留在台账中。法则冲突时以引擎层 SETTING 为准。",
+  "playerCharacter": "Guest",
+  "theme": {
+    "file": "theme.json",
+    "name": "westworld",
+    "periods": [
+      "reception",
+      "day",
+      "dusk",
+      "night"
+    ]
+  },
+  "assets": {
+    "dir": "assets",
+    "files": [
+      "welcome-center.webp",
+      "train39.webp",
+      "sweetwater.webp"
+    ],
+    "note": "场景图（AI 生成）手工维护于此，重新导入不覆盖；界面按地点映射：Welcome Center→welcome-center、39号列车→train39、甜水镇→sweetwater"
+  },
+  "contents": {
+    "settingPublic": "SETTING.public.md",
+    "characters": "characters/（公开）+ characters/_engine/（引擎层）",
+    "regions": "regions/（嵌套区域树, REGION.md 引擎版 + REGION.public.md 公开版）",
+    "storyArchitecture": "story_architecture/",
+    "seed": "seed.json",
+    "notice": "NOTICE.md"
+  },
+  "counts": {
+    "characters": 18,
+    "regions": 17,
+    "regionContainers": 2,
+    "interlocks": 11,
+    "conflicts": 5
+  },
+  "generatedBy": "tools/pack-import/import.js"
+}

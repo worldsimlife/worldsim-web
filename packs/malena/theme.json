@@ -1,0 +1,285 @@
+{
+  "name": "malena",
+  "label": "西西里的美丽传说 · 石板广场 / 地中海正午 / 赭石黄昏 / 战时夜色",
+  "fonts": {
+    "serif": "\"Songti SC\", \"STSong\", \"Noto Serif CJK SC\", Georgia, serif",
+    "sans": "\"PingFang SC\", \"Microsoft YaHei\", system-ui, sans-serif",
+    "mono": "\"SF Mono\", Consolas, monospace"
+  },
+  "radius": {
+    "sm": "4px",
+    "md": "10px",
+    "lg": "16px",
+    "pill": "999px"
+  },
+  "spacing": {
+    "xs": "4px",
+    "sm": "8px",
+    "md": "16px",
+    "lg": "24px",
+    "xl": "40px"
+  },
+  "periods": {
+    "reception": {
+      "label": "广场正午",
+      "cssVariables": {
+        "--bg": "#f3ead8",
+        "--surface": "#fbf5e6",
+        "--surface-muted": "#eadfc6",
+        "--text": "#33291a",
+        "--muted": "#8a7554",
+        "--border": "#ddcdaa",
+        "--accent": "#9c4a2f",
+        "--on-accent": "#fff6e8",
+        "--shadow": "0 12px 40px rgba(90,60,20,0.14)"
+      }
+    },
+    "day": {
+      "label": "地中海正午",
+      "cssVariables": {
+        "--bg": "#f3ead8",
+        "--surface": "#fbf5e6",
+        "--surface-muted": "#eadfc6",
+        "--text": "#33291a",
+        "--muted": "#8a7554",
+        "--border": "#ddcdaa",
+        "--accent": "#9c4a2f",
+        "--on-accent": "#fff6e8",
+        "--shadow": "0 12px 40px rgba(90,60,20,0.14)"
+      }
+    },
+    "dusk": {
+      "label": "赭石黄昏",
+      "cssVariables": {
+        "--bg": "#402a1e",
+        "--surface": "#503626",
+        "--surface-muted": "#5f4230",
+        "--text": "#f6e3cd",
+        "--muted": "#c99a7d",
+        "--border": "#6e4c38",
+        "--accent": "#e08a4f",
+        "--on-accent": "#2a1608",
+        "--shadow": "0 12px 40px rgba(0,0,0,0.35)"
+      }
+    },
+    "night": {
+      "label": "战时夜色",
+      "cssVariables": {
+        "--bg": "#14161c",
+        "--surface": "#1d2029",
+        "--surface-muted": "#262a36",
+        "--text": "#e8e4d8",
+        "--muted": "#9a958a",
+        "--border": "#333847",
+        "--accent": "#c9a86a",
+        "--on-accent": "#1a1608",
+        "--shadow": "0 12px 40px rgba(0,0,0,0.45)"
+      }
+    }
+  },
+  "scenePeriods": {
+    "Piazza del Duomo": "day"
+  },
+  "hourPeriods": [
+    {
+      "from": "05:00",
+      "to": "16:59",
+      "period": "day"
+    },
+    {
+      "from": "17:00",
+      "to": "19:59",
+      "period": "dusk"
+    },
+    {
+      "from": "20:00",
+      "to": "04:59",
+      "period": "night"
+    }
+  ],
+  "ui": {
+    "storagePrefix": "malena",
+    "hatLabels": null,
+    "backLabel": "← 广场",
+    "loadingLine": "蝉鸣里，广场正在苏醒…",
+    "conflictsEmptyLine": "广场上暂时只有蝉鸣。",
+    "threshold": {
+      "theme": "day",
+      "heroAsset": null,
+      "heroAlt": "",
+      "wordmarkLeft": "CASTELCUTO",
+      "wordmarkRight": "1941",
+      "speakerName": "玛莲娜",
+      "greeting": "「她正穿过广场。」",
+      "greetingChars": 9.5,
+      "returningSuffix": "您回来了。」",
+      "returningLine": "广场上的人还记得你上次站在哪里。",
+      "introLine": "1941 年 6 月，西西里。蝉鸣压着石板路，全镇的目光都跟着她走——你也是新来的目光之一。",
+      "enterLabel": "走进广场",
+      "continueLabel": "继续旅程",
+      "newReceptionLabel": "重新抵达",
+      "footerNote": "含成人、胁迫与暴力主题；成人内容只发生在成年人之间。",
+      "attributionPrefix": "引擎规则与世界档案移植自开源项目",
+      "palette": {
+        "ink": "#33291a",
+        "muted": "#9c4a2f",
+        "soft": "#6e5a41",
+        "line": "#9c4a2f",
+        "fade": "#f3ead8"
+      }
+    },
+    "reception": {
+      "wordmark": "CASTELCUTO · PIAZZA DEL DUOMO",
+      "speakerName": "玛莲娜",
+      "heroAsset": null,
+      "heroAlt": "",
+      "opening": "正午的广场被晒得发白，蝉鸣压过一切。她从教堂台阶下走过来，黑色裙子，步子不快不慢，像早就习惯了全镇的目光落在自己身上——露天座位区的男人们停了话头，泉边的女人们交换了一个眼神。\n\n她在你面前停了一瞬。不是迎接，更像是确认你这个陌生人会不会也成为目光的一部分。「您是新来的。」她说，声音很轻，「Castelcuto 不大。您站在这里，全镇今晚就会知道您的名字——所以，先告诉我，您来这里找什么？」",
+      "openingChoices": [
+        "我只是路过，想看看这个镇子",
+        "我听说这里有个女人，全镇都在谈论她",
+        "（不说话，先让开路，看着她走过去）",
+        "请问，哪里可以找到住处？"
+      ],
+      "fallbackChoices": [
+        "先听她继续说",
+        "问一句心里想问的",
+        "在原地停留一会儿"
+      ],
+      "boardLabel": "走进广场 · 在 Castelcuto 住下",
+      "boardingLabel": "蝉鸣里，广场的人声渐渐围上来…",
+      "stayLabel": "先停留一会儿",
+      "stayMessage": "先不走进广场。我还想在这里多站一会儿，玛莲娜。",
+      "waitingLine": "她看着你，像在决定要不要相信你",
+      "inputLabel": "对玛莲娜说",
+      "inputPlaceholder": "回应她——或者追问、退开、沉默…",
+      "inputWaitingPlaceholder": "她正在看着你…",
+      "emptyInputError": "对玛莲娜说点什么——回答她、追问她，或者退开。",
+      "turnError": "她的话卡在半途。你的话已经说出口，点「再说一次」她会接着听，不必重打。",
+      "boardError": "广场一时没有接纳你。你们的对话都还在，稍后再走进去也可以。",
+      "palette": {
+        "bg": "#f3ead8",
+        "ink": "#33291a",
+        "dim": "#8a7554",
+        "accent": "#9c4a2f",
+        "border": "#ddcdaa",
+        "bubble": "#eadfc6",
+        "blood": "#a83a2a",
+        "onAccent": "#fff6e8"
+      }
+    },
+    "sceneThemes": {
+      "day": {
+        "name": "day",
+        "bright": true,
+        "vars": {
+          "--bg": "#f3ead8",
+          "--surface": "#fbf5e6",
+          "--surface-2": "#eadfc6",
+          "--text": "#33291a",
+          "--dim": "#8a7554",
+          "--border": "#ddcdaa",
+          "--accent": "#9c4a2f",
+          "--on-accent": "#fff6e8",
+          "--blood": "#a83a2a"
+        }
+      },
+      "dusk": {
+        "name": "dusk",
+        "bright": false,
+        "vars": {
+          "--bg": "#402a1e",
+          "--surface": "#503626",
+          "--surface-2": "#5f4230",
+          "--text": "#f6e3cd",
+          "--dim": "#c99a7d",
+          "--border": "#6e4c38",
+          "--accent": "#e08a4f",
+          "--on-accent": "#2a1608",
+          "--blood": "#eda08c"
+        }
+      },
+      "night": {
+        "name": "night",
+        "bright": false,
+        "vars": {
+          "--bg": "#14161c",
+          "--surface": "#1d2029",
+          "--surface-2": "#262a36",
+          "--text": "#e8e4d8",
+          "--dim": "#9a958a",
+          "--border": "#333847",
+          "--accent": "#c9a86a",
+          "--on-accent": "#1a1608",
+          "--blood": "#e89a8a"
+        }
+      },
+      "indoorDay": {
+        "name": "indoor-day",
+        "bright": true,
+        "vars": {
+          "--bg": "#efe3cc",
+          "--surface": "#faf2df",
+          "--surface-2": "#e6d7b8",
+          "--text": "#33291a",
+          "--dim": "#7d6a4c",
+          "--border": "#d8c49c",
+          "--accent": "#9c4a2f",
+          "--on-accent": "#fff6e8",
+          "--blood": "#a83a2a"
+        }
+      },
+      "indoorNight": {
+        "name": "indoor-night",
+        "bright": false,
+        "vars": {
+          "--bg": "#241a12",
+          "--surface": "#302216",
+          "--surface-2": "#3d2c1e",
+          "--text": "#f0e0c8",
+          "--dim": "#c4a37e",
+          "--border": "#503c28",
+          "--accent": "#dda856",
+          "--on-accent": "#241105",
+          "--blood": "#e89a8a"
+        }
+      }
+    },
+    "nightishPattern": "黄昏|傍晚|夜晚|晚上|深夜|午夜",
+    "sceneRules": [
+      {
+        "locationPattern": "公寓|屋内|室内|房间|楼上|二楼|教堂内|店内",
+        "theme": "indoorDay",
+        "themeNight": "indoorNight"
+      },
+      {
+        "phasePattern": "黄昏|傍晚",
+        "theme": "dusk"
+      },
+      {
+        "phasePattern": "夜晚|晚上|深夜|午夜",
+        "theme": "night"
+      }
+    ],
+    "defaultSceneTheme": "day",
+    "sceneVisuals": [
+      {
+        "locationPattern": "Piazza|广场",
+        "alt": "Castelcuto 主广场：教堂、泉边与露天座位区"
+      },
+      {
+        "locationPattern": "Vittorio|街道|街",
+        "alt": "Via Vittorio Emanuele 的石板街道"
+      },
+      {
+        "alt": "Castelcuto 的一角"
+      }
+    ],
+    "sceneCaption": {
+      "brightFade": "#f3ead8",
+      "brightInk": "#33291a",
+      "brightMuted": "#9c4a2f",
+      "darkInk": "#f3ead8",
+      "darkMuted": "#d8c690"
+    }
+  }
+}

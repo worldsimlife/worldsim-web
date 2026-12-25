@@ -1,0 +1,366 @@
+#!/usr/bin/env node
+// Smoke test: boot the server on an ephemeral port with a temp DATA_DIR and
+// LLM_PROVIDER=mock, then walk the core loop:
+//   create journey -> act x2 (reception) -> visible layer has no engine
+//   fields -> save -> act -> load round-trip -> pending idempotent retry ->
+//   restart recovery of an interrupted pending turn.
+//
+// Prefers the real packages/engine + packages/llm + packs/westworld when
+// present; falls back to test/stubs.js only when those files do not exist
+// yet, and says so loudly. A real module that exists but misbehaves fails
+// the test instead of being masked by the stub.
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createApp } from '../src/app.js';
+import { findForbiddenKeys } from '../src/visible.js';
+import { stubEngine, stubLLM, stubSeed } from './stubs.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(here, '..', '..', '..');
+
+let failures = 0;
+function check(label, condition, detail = '') {
+  if (condition) {
+    console.log(`  ok   ${label}`);
+  } else {
+    failures += 1;
+    console.log(`  FAIL ${label}${detail ? ` — ${detail}` : ''}`);
+  }
+}
+
+async function api(base, method, route, body) {
+  const res = await fetch(`${base}${route}`, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch { /* leave null */ }
+  return { status: res.status, json, text };
+}
+
+function assertNoEngineLeak(label, payload) {
+  const forbidden = findForbiddenKeys(payload);
+  const serialized = JSON.stringify(payload);
+  check(`${label}: no forbidden keys`, forbidden.length === 0, forbidden.join(', '));
+  check(`${label}: no engineArchive text`, !serialized.includes('engineArchive'));
+  check(`${label}: no engine secret`, !serialized.includes('ENGINE_ARCHIVE_SECRET'));
+  check(`${label}: no desire assessment`, !serialized.includes('DESIRE_SECRET') && !serialized.includes('desireThreads'));
+}
+
+async function main() {
+  const engineFile = path.join(repoRoot, 'packages', 'engine', 'index.js');
+  const llmFile = path.join(repoRoot, 'packages', 'llm', 'index.js');
+  const realPackDir = path.join(repoRoot, 'packs', 'westworld');
+  const haveReal =
+    fs.existsSync(engineFile) &&
+    fs.existsSync(llmFile) &&
+    fs.existsSync(path.join(realPackDir, 'pack.json')) &&
+    fs.existsSync(path.join(realPackDir, 'seed.json'));
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'worldsim-smoke-'));
+  const dataDir = path.join(tmp, 'data');
+  let appOptions;
+
+  if (haveReal) {
+    console.log('[smoke] using REAL engine + llm (LLM_PROVIDER=mock) + packs/westworld');
+    appOptions = {
+      env: { ...process.env, LLM_PROVIDER: 'mock', DATA_DIR: dataDir },
+      dataDir,
+    };
+  } else {
+    console.log('[smoke] WARNING: real engine/llm/pack not all present — using test stubs');
+    console.log(`[smoke]   engine: ${fs.existsSync(engineFile)}, llm: ${fs.existsSync(llmFile)}, pack: ${fs.existsSync(realPackDir)}`);
+    const packsDir = path.join(tmp, 'packs');
+    const packDir = path.join(packsDir, 'westworld');
+    fs.mkdirSync(packDir, { recursive: true });
+    fs.writeFileSync(path.join(packDir, 'pack.json'), JSON.stringify({
+      id: 'westworld', name: '西部世界',
+      reception: { character: 'Angela', greeting: '欢迎来到西部世界。' },
+    }));
+    fs.writeFileSync(path.join(packDir, 'seed.json'), JSON.stringify(stubSeed));
+    fs.writeFileSync(path.join(packDir, 'theme.json'), JSON.stringify({ accent: '#b08d57' }));
+    appOptions = { env: { LLM_PROVIDER: 'mock' }, dataDir, packsDir, engine: stubEngine, llm: stubLLM };
+  }
+
+  let app = await createApp(appOptions);
+  let port = await app.listen(0);
+  let base = `http://127.0.0.1:${port}`;
+  console.log(`[smoke] server on ${base}, data ${dataDir}`);
+
+  try {
+    const health = await api(base, 'GET', '/api/health');
+    check('health ok', health.status === 200 && health.json?.ok === true, health.text);
+    check('health lists westworld pack', (health.json?.packs ?? []).includes('westworld'));
+
+    const packs = await api(base, 'GET', '/api/packs');
+    check('packs list', packs.status === 200 && packs.json.packs.some((p) => p.id === 'westworld'));
+
+    const theme = await api(base, 'GET', '/packs/westworld/theme.json');
+    check('theme.json served', theme.status === 200, `status ${theme.status}`);
+    const seedLeak = await api(base, 'GET', '/packs/westworld/seed.json');
+    check('seed.json NOT served', seedLeak.status === 404, `status ${seedLeak.status}`);
+
+    const created = await api(base, 'POST', '/api/journeys', { packId: 'westworld', playerName: 'Smoke' });
+    check('create journey 201', created.status === 201, created.text);
+    const journeyId = created.json?.id;
+    check('journey in reception phase', created.json?.phase === 'reception', JSON.stringify(created.json?.phase));
+    assertNoEngineLeak('create journey', created.json);
+
+    const act1 = await api(base, 'POST', `/api/journeys/${journeyId}/act`, {
+      action: '走上前去，向接待员点头致意',
+      clientTurnId: 'smoke-turn-1',
+    });
+    check('act 1 ok', act1.status === 200 && typeof act1.json?.narration === 'string' && act1.json.narration.length > 0, act1.text);
+    check('act 1 returns options', Array.isArray(act1.json?.options) && act1.json.options.length > 0);
+    assertNoEngineLeak('act 1', act1.json);
+
+    const act2 = await api(base, 'POST', `/api/journeys/${journeyId}/act`, {
+      action: '环顾大厅，看看都有什么',
+      clientTurnId: 'smoke-turn-2',
+    });
+    check('act 2 ok', act2.status === 200, act2.text);
+    const turnAfter2 = act2.json?.turn;
+    check('turn advanced', Number.isInteger(turnAfter2) && turnAfter2 >= 2, `turn=${turnAfter2}`);
+
+    // Idempotent retry of a landed turn: same clientTurnId + action.
+    const retry = await api(base, 'POST', `/api/journeys/${journeyId}/act`, {
+      action: '环顾大厅，看看都有什么',
+      clientTurnId: 'smoke-turn-2',
+    });
+    check('idempotent retry flagged', retry.status === 200 && retry.json?.idempotent === true, retry.text);
+    check('idempotent retry same turn', retry.json?.turn === turnAfter2);
+
+    const view = await api(base, 'GET', `/api/journeys/${journeyId}`);
+    check('get journey ok', view.status === 200, view.text);
+    check('no double-apply after retry', view.json?.turns?.length === 2, `turns=${view.json?.turns?.length}`);
+    assertNoEngineLeak('get journey', view.json);
+    const promises = view.json?.visibleState?.promises ?? [];
+    check(
+      'fulfilled promises hidden',
+      !promises.some((p) => p && typeof p === 'object' && ['fulfilled', 'done', 'completed'].includes(String(p.status ?? '').toLowerCase())),
+      JSON.stringify(promises),
+    );
+
+    // Save -> act -> load round-trip.
+    const saved = await api(base, 'POST', `/api/journeys/${journeyId}/saves`, { name: 'smoke-save' });
+    check('create save 201', saved.status === 201 && !!saved.json?.save?.id, saved.text);
+    const saveId = saved.json.save.id;
+    const savedTurn = saved.json.save.turn;
+    const stateAtSave = JSON.stringify(view.json.visibleState);
+
+    const act3 = await api(base, 'POST', `/api/journeys/${journeyId}/act`, {
+      action: '继续前行，走向下一扇门',
+      clientTurnId: 'smoke-turn-3',
+    });
+    check('act 3 ok', act3.status === 200 && act3.json.turn > savedTurn, act3.text);
+
+    const loaded = await api(base, 'POST', `/api/journeys/${journeyId}/load`, { saveId });
+    check('load ok', loaded.status === 200, loaded.text);
+    check('load restores visible state', JSON.stringify(loaded.json?.visibleState) === stateAtSave);
+    check('load rolls chronicle back', loaded.json?.turns?.length === 2, `turns=${loaded.json?.turns?.length}`);
+
+    const chronicle = await api(base, 'GET', `/api/journeys/${journeyId}/chronicle`);
+    check('chronicle ok', chronicle.status === 200 && chronicle.json.turns.length === 2, chronicle.text);
+    check('chronicle grouped by day', Array.isArray(chronicle.json?.chapters) && chronicle.json.chapters.length >= 1);
+    assertNoEngineLeak('chronicle', chronicle.json);
+
+    // Pending recovery: simulate a crash mid-act by leaving a 'processing'
+    // pending row, restart the server on the same DATA_DIR, and verify the
+    // pending is reported recoverable and the retry lands exactly once.
+    const ts = new Date().toISOString();
+    app.db.prepare(
+      `INSERT INTO pending_turns (id, journey_id, client_turn_id, action, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'processing', ?, ?)`,
+    ).run('smoke-pending-row', journeyId, 'smoke-turn-4', '推开那扇门', ts, ts);
+    await app.close();
+
+    app = await createApp(appOptions);
+    port = await app.listen(0);
+    base = `http://127.0.0.1:${port}`;
+
+    const afterRestart = await api(base, 'GET', `/api/journeys/${journeyId}`);
+    check('journey survives restart', afterRestart.status === 200, afterRestart.text);
+    check(
+      'interrupted pending reported recoverable',
+      afterRestart.json?.pending?.clientTurnId === 'smoke-turn-4' &&
+        afterRestart.json.pending.status === 'interrupted' &&
+        afterRestart.json.pending.recoverable === true,
+      JSON.stringify(afterRestart.json?.pending),
+    );
+
+    const resumed = await api(base, 'POST', `/api/journeys/${journeyId}/act`, {
+      action: '推开那扇门',
+      clientTurnId: 'smoke-turn-4',
+    });
+    check('pending retry lands', resumed.status === 200 && resumed.json?.idempotent === false, resumed.text);
+    const resumedRetry = await api(base, 'POST', `/api/journeys/${journeyId}/act`, {
+      action: '推开那扇门',
+      clientTurnId: 'smoke-turn-4',
+    });
+    check('pending retry not double-applied', resumedRetry.json?.idempotent === true && resumedRetry.json?.turn === resumed.json?.turn);
+    const finalView = await api(base, 'GET', `/api/journeys/${journeyId}`);
+    check('pending cleared after landing', finalView.json?.pending === null, JSON.stringify(finalView.json?.pending));
+    check('chronicle has exactly 3 turns', finalView.json?.turns?.length === 3, `turns=${finalView.json?.turns?.length}`);
+
+    // UI action contract (the shared React interface): home -> reception
+    // -> board -> advance -> drawer data -> save/fork.
+    const act = (action, args) => api(base, 'POST', '/api/actions', { action, args });
+    const home = await act('getHome', {});
+    check('ui getHome lists journeys + upstream', home.status === 200 && home.json.result.journeys.length >= 1 && home.json.result.upstream.version === '0.36.0', home.text);
+    const rec1 = await act('receptionTurn', {
+      message: '我想看看自己能变成什么样', history: [], turnCount: 1, turnId: 'ui-rec-1',
+      draft: { guestName: '', hat: null, identity: null, outfit: '', gear: [], gearExcluded: [], desireThreads: [], desire: '', desireResolved: false },
+    });
+    check('ui receptionTurn replies with choices', rec1.status === 200 && !!rec1.json.result.reply && rec1.json.result.choices.length >= 3, rec1.text);
+    const recReplay = await act('receptionTurn', {
+      message: '我想看看自己能变成什么样', history: [], turnCount: 1, turnId: 'ui-rec-1',
+      sessionId: rec1.json.result.sessionId,
+      draft: rec1.json.result.draft,
+    });
+    check('ui receptionTurn idempotent by turnId', recReplay.json.result.reply === rec1.json.result.reply);
+    const rec2 = await act('receptionTurn', {
+      message: '就白帽吧', history: [], turnCount: 3, turnId: 'ui-rec-2',
+      sessionId: rec1.json.result.sessionId, draft: rec1.json.result.draft,
+    });
+    check('ui reception ready to board', rec2.json.result.readyToBoard === true, rec2.text);
+    const boarded = await act('startJourney', {
+      guestName: '测试客', hat: 'white', identity: 'gunslinger', outfit: '深色长外套',
+      gear: ['左轮手枪'], gearExcluded: [], desireThreads: ['想看看自己能变成什么样'],
+      receptionSessionId: rec1.json.result.sessionId,
+    });
+    const detail = boarded.json?.result;
+    check('ui startJourney boards onto the train', boarded.status === 200 && detail.turns.length === 1 && detail.turns[0].idx === 0 && detail.journey.guestName === '测试客', boarded.text);
+    assertNoEngineLeak('ui detail', detail);
+    const uiJourneyId = detail.journey.id;
+    const adv = await act('advance', { journeyId: uiJourneyId, action: '望向窗外的小镇', turnId: 'ui-turn-1' });
+    check('ui advance appends a turn with choices', adv.status === 200 && adv.json.result.turns.length === 2 && adv.json.result.turns[1].choices.length === 3, adv.text);
+    check('ui conflicts surface in drawer state', adv.json.result.state.conflicts.length >= 1, JSON.stringify(adv.json.result.state.conflicts));
+    const advReplay = await act('advance', { journeyId: uiJourneyId, action: '望向窗外的小镇', turnId: 'ui-turn-1' });
+    check('ui advance idempotent by turnId', advReplay.json.result.page.total === 2);
+    // Concurrent duplicate (client re-enters mid-generation and resubmits
+    // the pending turnId): both calls succeed, exactly one turn lands,
+    // and no raw SQLite constraint text reaches the player.
+    const [conc1, conc2] = await Promise.all([
+      act('advance', { journeyId: uiJourneyId, action: '走进杂货店', turnId: 'ui-turn-2' }),
+      act('advance', { journeyId: uiJourneyId, action: '走进杂货店', turnId: 'ui-turn-2' }),
+    ]);
+    check('ui advance concurrent duplicate joins, one turn lands',
+      conc1.status === 200 && conc2.status === 200 &&
+      conc1.json.result.page.total === 3 && conc2.json.result.page.total === 3,
+      `${conc1.text} | ${conc2.text}`);
+    const chron = await act('getChronicleTurns', { journeyId: uiJourneyId });
+    check('ui chronicle full text', chron.json.result.total === 3 && chron.json.result.turns[0].narrative.length > 0);
+    const uiSaved = await act('saveGame', { journeyId: uiJourneyId, name: '冒烟存档' });
+    const forked = await act('loadSave', { saveId: uiSaved.json.result.save.id });
+    check('ui loadSave forks a new timeline', forked.json.result.journey.id !== uiJourneyId && forked.json.result.turns.length === 3, forked.text);
+    const earlier = await act('getEarlierTurns', { journeyId: uiJourneyId, beforeIdx: 1, limit: 20 });
+    check('ui getEarlierTurns pages back', earlier.json.result.turns.length === 1 && earlier.json.result.turns[0].idx === 0);
+  } finally {
+    await app.close().catch(() => {});
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // --- pack replaceability: malena (no assets, neutral-ish theme) -----------
+  {
+    const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'worldsim-smoke-malena-'));
+    const app2 = await createApp({
+      env: { ...process.env, LLM_PROVIDER: 'mock', WORLDSIM_PACK: 'malena' },
+      dataDir: tmp2,
+    });
+    try {
+      const port2 = await app2.listen(0);
+      const base2 = `http://127.0.0.1:${port2}`;
+      const act2 = (action, args = {}) =>
+        api(base2, 'POST', '/api/actions', { action, args });
+      const home = await act2('getHome');
+      check('malena getHome packId', home.json?.result?.packId === 'malena', home.text);
+      const ui = home.json?.result?.packUi;
+      check('malena threshold is its own copy',
+        ui?.threshold?.wordmarkLeft === 'CASTELCUTO' && ui?.threshold?.heroAsset === null,
+        JSON.stringify(ui?.threshold));
+      check('malena ui has no westworld copy',
+        !JSON.stringify(ui).includes('Westworld') && !JSON.stringify(ui).includes('安吉拉'));
+      const rec = await act2('receptionTurn', {
+        message: '我来看看这个镇子', history: [], turnCount: 1, turnId: 'malena-1',
+        draft: { guestName: '', hat: null, identity: null, outfit: '', gear: [], gearExcluded: [], desireThreads: [], desire: '', desireResolved: false },
+      });
+      check('malena reception turn ok', rec.status === 200 && rec.json.result.reply.length > 0, rec.text);
+      const started = await act2('startJourney', {
+        guestName: '旅人', hat: null, identity: null, outfit: '', gear: [],
+        gearExcluded: [], desireThreads: [], receptionSessionId: rec.json.result.sessionId,
+      });
+      const d = started.json?.result;
+      check('malena startJourney lands in the piazza',
+        started.status === 200 && d.journey.location === 'Piazza del Duomo' && d.journey.identityLabel === '外来者',
+        started.text);
+      check('malena conflict seeds in drawer', d.state.conflicts.length >= 5,
+        JSON.stringify(d.state.conflicts.length));
+      const adv = await act2('advance', {
+        journeyId: d.journey.id, action: '在广场边坐下，观察来往的人', turnId: 'malena-2',
+      });
+      check('malena advance one turn', adv.status === 200 && adv.json.result.turns.length === 2, adv.text);
+      assertNoEngineLeak('malena detail', adv.json.result);
+    } finally {
+      await app2.close().catch(() => {});
+      fs.rmSync(tmp2, { recursive: true, force: true });
+    }
+  }
+
+  // --- release hygiene: access token + CORS ---------------------------------
+  {
+    const tmp3 = fs.mkdtempSync(path.join(os.tmpdir(), 'worldsim-smoke-auth-'));
+    const app3 = await createApp({
+      env: {
+        ...process.env, LLM_PROVIDER: 'mock',
+        WORLDSIM_ACCESS_TOKEN: 'smoke-token',
+        CORS_ORIGIN: 'https://example.test',
+      },
+      dataDir: tmp3,
+    });
+    try {
+      const port3 = await app3.listen(0);
+      const base3 = `http://127.0.0.1:${port3}`;
+      const noToken = await api(base3, 'POST', '/api/actions', { action: 'getHome', args: {} });
+      check('access token required when set', noToken.status === 401, noToken.text);
+      const health = await api(base3, 'GET', '/api/health');
+      check('health stays open', health.status === 200);
+      const withToken = await fetch(`${base3}/api/actions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer smoke-token' },
+        body: JSON.stringify({ action: 'getHome', args: {} }),
+      });
+      check('access token accepted', withToken.status === 200);
+      check('no wildcard CORS by default',
+        withToken.headers.get('access-control-allow-origin') === null);
+      const cors = await fetch(`${base3}/api/health`, {
+        headers: { origin: 'https://example.test' },
+      });
+      check('allowlisted CORS origin echoed',
+        cors.headers.get('access-control-allow-origin') === 'https://example.test');
+      const evil = await fetch(`${base3}/api/health`, {
+        headers: { origin: 'https://evil.test' },
+      });
+      check('non-allowlisted origin gets no CORS header',
+        evil.headers.get('access-control-allow-origin') === null);
+    } finally {
+      await app3.close().catch(() => {});
+      fs.rmSync(tmp3, { recursive: true, force: true });
+    }
+  }
+
+  if (failures) {
+    console.log(`[smoke] FAILED: ${failures} check(s)`);
+    process.exit(1);
+  }
+  console.log('[smoke] all checks passed');
+}
+
+main().catch((err) => {
+  console.error('[smoke] crashed:', err);
+  process.exit(1);
+});

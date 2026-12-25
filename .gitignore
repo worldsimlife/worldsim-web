@@ -1,0 +1,24 @@
+# runtime data — never commit journeys/saves/memories
+data/
+*.sqlite
+*.sqlite-journal
+*.db
+
+# secrets / local config
+.env
+.env.*
+!.env.example
+
+# node
+node_modules/
+npm-debug.log*
+
+# space-sync output bundles
+tools/space-sync/out/
+
+# OS / editor
+.DS_Store
+*.swp
+
+# frontend build output
+packages/web/dist/

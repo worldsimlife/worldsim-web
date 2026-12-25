@@ -1,0 +1,61 @@
+// Canonical enum values used across state, settlement and projection.
+
+/** Autonomy tiers, ascending. Tier only ever moves up, one step at a time. */
+export const TIERS = ['脚本', '漂移', '觉醒', '变质'];
+
+/** Pressure levels, ascending. Tier-up gate requires the last one. */
+export const PRESSURE_LEVELS = ['平稳', '轻微', '承压', '临界'];
+
+/** Defense levels, descending integrity. Tier-up gate requires the last one. */
+export const DEFENSE_LEVELS = ['完好', '动摇', '崩解', '彻底崩解'];
+
+/** Fraction of deviation kept when a day rolls over, per tier. */
+export const DEVIATION_CARRY = { 脚本: 0, 漂移: 0.3, 觉醒: 0.7, 变质: 1 };
+
+/** Turns that must pass after an interlock fires before another may fire. */
+export const INTERLOCK_COOLDOWN_TURNS = 4;
+
+const TIER_ALIASES = {
+  script: '脚本', scripted: '脚本', looping: '脚本', loop: '脚本',
+  drift: '漂移', drifting: '漂移',
+  awakened: '觉醒', awakening: '觉醒', awake: '觉醒',
+  metamorphosed: '变质', metamorphosis: '变质', transformed: '变质',
+};
+
+const PRESSURE_ALIASES = {
+  calm: '平稳', stable: '平稳', none: '平稳',
+  mild: '轻微', light: '轻微', slight: '轻微',
+  strained: '承压', pressured: '承压', high: '承压',
+  critical: '临界', breaking: '临界',
+};
+
+const DEFENSE_ALIASES = {
+  intact: '完好', solid: '完好',
+  shaken: '动摇', wavering: '动摇', cracked: '动摇',
+  collapsed: '崩解', broken: '崩解',
+  'fully-collapsed': '彻底崩解', fully_collapsed: '彻底崩解',
+  '已彻底崩解': '彻底崩解', '完全崩解': '彻底崩解',
+};
+
+function normalizeEnum(value, levels, aliases) {
+  if (typeof value !== 'string') return null;
+  const v = value.trim();
+  if (levels.includes(v)) return v;
+  return aliases[v] ?? aliases[v.toLowerCase()] ?? null;
+}
+
+export const normalizeTier = (v) => normalizeEnum(v, TIERS, TIER_ALIASES);
+export const normalizePressure = (v) => normalizeEnum(v, PRESSURE_LEVELS, PRESSURE_ALIASES);
+export const normalizeDefense = (v) => normalizeEnum(v, DEFENSE_LEVELS, DEFENSE_ALIASES);
+
+/** Locations whose name marks them private: interlocks never fire there. */
+export const PRIVATE_LOCATION_MARKERS = [
+  '私密', '卧室', '浴室', '更衣', '密室', 'private', 'bedroom', 'bathroom',
+];
+
+export const FALLBACK_OPTIONS = [
+  '先观察周围，不急着开口',
+  '继续和眼前的人交谈',
+  '稍作停留，看看接下来会发生什么',
+  '换个位置，留意其他人的动静',
+];
