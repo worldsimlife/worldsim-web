@@ -1,6 +1,7 @@
 {
   "id": "malena",
   "name": "西西里的美丽传说",
+  "language": "zh-CN",
   "upstream": "worldsim v0.36.0",
   "reception": {
     "character": "Malèna",

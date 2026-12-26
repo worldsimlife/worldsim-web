@@ -21,7 +21,15 @@ function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
-export function createPackStore(packsDir) {
+// options.language: deployment-wide output-language override
+// (WORLDSIM_LANGUAGE). It wins over the pack's declared language and
+// is applied onto the assembled seed's pack section only — pack files
+// on disk are never rewritten.
+export function createPackStore(packsDir, options = {}) {
+  const languageOverride =
+    typeof options.language === 'string' && options.language.trim()
+      ? options.language.trim()
+      : null;
   const seedCache = new Map();
 
   function packDir(id) {
@@ -80,8 +88,9 @@ export function createPackStore(packsDir) {
     const theme = loadTheme(id);
     const base = manifest ?? legacyPack;
     let seed = archive;
-    if (base || theme) {
+    if (base || theme || languageOverride) {
       const pack = { ...(base ?? {}) };
+      if (languageOverride) pack.language = languageOverride;
       // Theme body first, then a legacy seed copy, then whatever
       // reference stub the base itself carries.
       if (theme) pack.theme = theme;
@@ -170,6 +179,7 @@ function publicManifest(dirName, manifest) {
               scene: reception.scene ?? reception.location ?? reception.initialScene ?? null,
             }
           : null,
+    language: typeof m.language === 'string' ? m.language : null,
     themeUrl: `/packs/${dirName}/theme.json`,
   };
 }

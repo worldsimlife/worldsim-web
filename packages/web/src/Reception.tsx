@@ -6,6 +6,7 @@ import { api, type ApiResponse } from "./api";
 import { scopedStorageKey, type PackUi } from "./pack-ui";
 import { packAssetUrl } from "./pack-assets";
 import { ChatView } from "./Chat";
+import { stringsFor } from "./i18n";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -90,6 +91,7 @@ function openingSession(rc: ReceptionUi): Session {
 }
 
 function loadSession(ui: PackUi): Session {
+  const s = stringsFor(ui.language);
   const rc = ui.reception;
   const OPENING = openingSession(rc);
   try {
@@ -179,6 +181,7 @@ export function ReceptionView({
   onBack: () => void;
   onDone: (id: string) => void;
 }) {
+  const s = stringsFor(ui.language);
   const rc = ui.reception;
   const heroUrl = packAssetUrl(packId, rc.heroAsset);
   const queryClient = useQueryClient();
@@ -508,20 +511,20 @@ export function ReceptionView({
             </button>
             {confirmRestart ? (
               <span className="flex shrink-0 items-center gap-3 text-sm">
-                <span className="text-[var(--rc-dim)]">这次接待作废？</span>
+                <span className="text-[var(--rc-dim)]">{s.restartConfirm}</span>
                 <button
                   type="button"
                   onClick={resetReception}
                   className="font-medium text-[var(--rc-accent)]"
                 >
-                  确定
+                  {s.confirm}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmRestart(false)}
                   className="text-[var(--rc-dim)] transition-colors hover:text-[var(--rc-ink)]"
                 >
-                  取消
+                  {s.cancel}
                 </button>
               </span>
             ) : (
@@ -532,7 +535,7 @@ export function ReceptionView({
                 }
                 className="shrink-0 text-sm text-[var(--rc-dim)] transition-colors hover:text-[var(--rc-ink)]"
               >
-                重新开始
+                {s.restart}
               </button>
             )}
           </span>
@@ -560,7 +563,7 @@ export function ReceptionView({
                 onClick={showEarlier}
                 className="rounded-full border border-dashed border-[var(--rc-border)] px-5 py-2 text-[13px] text-[var(--rc-dim)] transition-colors hover:border-[var(--rc-accent)] hover:text-[var(--rc-ink)]"
               >
-                更早的对话（还有 {hiddenCount} 条，向上翻或点这里）
+                {s.earlierDialogue(hiddenCount)}
               </button>
             </div>
           )}
@@ -594,7 +597,7 @@ export function ReceptionView({
                 onClick={retryFailed}
                 className="mt-2 rounded-full border border-[var(--rc-border)] px-4 py-1.5 text-sm text-[var(--rc-ink)] disabled:opacity-50"
               >
-                {waiting ? "她正在听…" : "再说一次"}
+                {waiting ? s.sheListens : s.sayAgain}
               </button>
             )}
           </div>
@@ -663,7 +666,7 @@ export function ReceptionView({
                 disabled={waiting || board.isPending}
                 className="shrink-0 rounded-full bg-[var(--rc-accent)] px-6 py-3 font-serif font-bold text-[var(--rc-on-accent)] transition-opacity hover:opacity-90 disabled:opacity-50"
               >
-                说出口
+                {s.speak}
               </button>
             </form>
           </div>
@@ -684,7 +687,7 @@ export function ReceptionView({
             phase: rc.scenePhase,
             location: rc.sceneLabel,
             sceneTitle: "",
-            guestName: draft.guestName || "你",
+            guestName: draft.guestName || s.you,
           }}
           reception={{
             sessionId: session.sessionId,

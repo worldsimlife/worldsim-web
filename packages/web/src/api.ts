@@ -37,7 +37,12 @@ async function call(action: string, args: unknown): Promise<never> {
     | { result?: unknown; error?: string }
     | null;
   if (!res.ok) {
-    throw new Error(data?.error ?? "请求失败，请重试。");
+    throw new Error(
+      data?.error ??
+        (navigator.language?.toLowerCase().startsWith("en")
+          ? "Request failed, please retry."
+          : "请求失败，请重试。"),
+    );
   }
   return data?.result as never;
 }
@@ -50,6 +55,8 @@ export const api = {
   advance: (args: object) => call("advance", args),
   getEarlierTurns: (args: object) => call("getEarlierTurns", args),
   getChronicleTurns: (args: object) => call("getChronicleTurns", args),
+  searchChronicle: (args: object) => call("searchChronicle", args),
+  getTurnStill: (args: object) => call("getTurnStill", args),
   saveGame: (args: object) => call("saveGame", args),
   forkJourney: (args: object) => call("forkJourney", args),
   deleteJourney: (args: object) => call("deleteJourney", args),

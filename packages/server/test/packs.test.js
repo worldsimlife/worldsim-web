@@ -163,3 +163,18 @@ test('identity aliases: one canonical id, retired alias resolves through pack co
     assert.equal(new Set(values).size, values.length, `${id} identityLabels values unique`);
   }
 });
+
+test('language: pack declaration rides the seed; deployment override wins', () => {
+  const { root } = fixturePack({
+    'seed.json': archive,
+    'pack.json': { ...manifest, language: 'en' },
+    'theme.json': themeBody,
+  });
+  assert.equal(createPackStore(root).loadSeed('mini').pack.language, 'en');
+  assert.equal(
+    createPackStore(root, { language: 'ja' }).loadSeed('mini').pack.language,
+    'ja',
+  );
+  const listed = createPackStore(root).listPacks();
+  assert.equal(listed[0].language, 'en');
+});

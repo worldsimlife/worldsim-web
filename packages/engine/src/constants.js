@@ -1,3 +1,5 @@
+import { dictionaryKey } from './language.js';
+
 // Canonical enum values used across state, settlement and projection.
 
 /** Autonomy tiers, ascending. Tier only ever moves up, one step at a time. */
@@ -59,3 +61,20 @@ export const FALLBACK_OPTIONS = [
   '稍作停留，看看接下来会发生什么',
   '换个位置，留意其他人的动静',
 ];
+
+// Player-visible fallback copy follows the configured language; the
+// dictionaries live here so adding a language is adding one entry.
+const FALLBACK_OPTIONS_BY_LANGUAGE = {
+  zh: FALLBACK_OPTIONS,
+  en: [
+    'Look around first, without speaking yet',
+    'Keep talking with the person in front of you',
+    'Stay a while and see what happens next',
+    'Move somewhere else and watch the others',
+  ],
+};
+
+export function fallbackOptions(language) {
+  return FALLBACK_OPTIONS_BY_LANGUAGE[dictionaryKey(language)]
+    ?? FALLBACK_OPTIONS;
+}

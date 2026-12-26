@@ -1,6 +1,7 @@
 {
   "id": "westworld",
   "name": "西部世界",
+  "language": "zh-CN",
   "upstream": "worldsim v0.36.0",
   "reception": {
     "character": "Angela",

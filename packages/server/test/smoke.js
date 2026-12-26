@@ -418,8 +418,10 @@ async function main() {
         && afterStill.turns[2].stillOffer === false
         && afterStill.turns[0].still?.id === stillConc0.json.result.still.id);
     const chronStills = (await act('getChronicleTurns', { journeyId: uiJourneyId })).json.result;
-    check('ui chronicle carries no still data',
-      chronStills.turns.every((t) => t.still === null && t.stillOffer === false));
+    check('ui chronicle carries still ids only, no image bytes',
+      chronStills.turns.every((t) => t.stillOffer === false
+        && (t.still === null || (t.still.id && !t.still.dataUrl)))
+      && chronStills.turns.some((t) => t.still?.id));
     const album1 = (await act('getAlbum', { journeyId: uiJourneyId })).json.result;
     const albumStills = album1.items.filter((i) => i.kind === 'still');
     check('ui album keeps replaced still alongside current',

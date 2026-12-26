@@ -7,6 +7,7 @@
 // packs change skin and copy, never behavior, and cannot inject code.
 
 import type { CSSProperties } from "react";
+import { stringsFor } from "./i18n";
 
 export interface SceneThemeDef {
   name: string;
@@ -86,7 +87,7 @@ export interface ChatUi {
 
 /** 按实际聊天对象解析配置：该角色的覆盖层盖在默认层上，
  *  文案里的 {name} 换成她的名字。 */
-export function chatUiFor(chat: ChatUi, character: string): ChatUi {
+export function chatUiFor(chat: ChatUi, character: string, language?: string): ChatUi {
   const override = chat.characters?.[character];
   const resolved: ChatUi = { ...chat, ...override, character };
   if (!override && character !== chat.character) {
@@ -102,11 +103,12 @@ export function chatUiFor(chat: ChatUi, character: string): ChatUi {
     resolved.displayName = undefined;
     resolved.framing = undefined;
     resolved.alt = character;
-    resolved.inputPlaceholder = "说点什么…";
-    resolved.inputWaitingPlaceholder = "对方在想…";
-    resolved.waitingLine = "对方在想";
-    resolved.stopLabel = "让对方停一下";
-    resolved.openingFallback = "对方看着你，等你先开口。";
+    const s = stringsFor(language);
+    resolved.inputPlaceholder = s.chatSaySomething;
+    resolved.inputWaitingPlaceholder = s.chatTheyThink;
+    resolved.waitingLine = s.chatWaiting;
+    resolved.stopLabel = s.chatStop;
+    resolved.openingFallback = s.chatOpeningFallback;
   }
   const fill = (s: string) =>
     s.replaceAll("{name}", resolved.displayName ?? character);
@@ -118,6 +120,9 @@ export function chatUiFor(chat: ChatUi, character: string): ChatUi {
 }
 
 export interface PackUi {
+  /** Effective output language (pack-declared, deployment-overridable),
+   *  delivered by getHome; framework copy follows it, pack copy does not. */
+  language: string;
   storagePrefix: string;
   hatLabels: { white: string; black: string } | null;
   backLabel: string;
@@ -216,6 +221,7 @@ export function scopedStorageKey(prefix: string, name: string): string {
 
 /** Neutral default: no world copy, no assets — a bare pack still plays. */
 export const NEUTRAL_PACK_UI: PackUi = {
+  language: "zh-CN",
   storagePrefix: "worldsim",
   hatLabels: null,
   backLabel: "← 首页",
@@ -304,13 +310,88 @@ export const NEUTRAL_PACK_UI: PackUi = {
   },
 };
 
+/** English neutral default: same skeleton, framework copy in English.
+ *  Pack-provided copy still wins field by field over either default. */
+export const NEUTRAL_PACK_UI_EN: PackUi = {
+  ...NEUTRAL_PACK_UI,
+  language: "en",
+  backLabel: "← Home",
+  loadingLine: "Entering this world…",
+  conflictsEmptyLine: "All seems calm on the surface.",
+  threshold: {
+    ...NEUTRAL_PACK_UI.threshold,
+    greeting: "\u201cWelcome to this world.\u201d",
+    greetingChars: 24,
+    returningSuffix: "You have come back.\u201d",
+    returningLine: "This world still remembers you.",
+    introLine: "Behind the door is a world already running. No need to decide who you will become just yet.",
+    enterLabel: "Step inside",
+    continueLabel: "Continue the journey",
+    newReceptionLabel: "Begin a new reception",
+    footerNote: "Contains adult and violent themes; all characters are adults.",
+    attributionPrefix: "Engine rules and world archives ported from the open-source project",
+  },
+  reception: {
+    ...NEUTRAL_PACK_UI.reception,
+    speakerName: "The host",
+    scenePhase: "early morning",
+    opening: "The door closes behind you. The host looks up, studying you, as if weighing why you came.\n\n\u201cWelcome. Do not decide who you will become just yet — tell me, how far do you hope this journey takes you?\u201d",
+    openingChoices: ["I want to see what I might become", "First tell me — what is this place, really?", "(Say nothing, and watch them first)"],
+    fallbackChoices: ["Hear them out", "Ask the question on your mind", "Stay where you are a while"],
+    boardLabel: "Enter this world",
+    boardingLabel: "The door is opening…",
+    stayLabel: "Stay a while longer",
+    stayMessage: "Not yet. I would like to stay here a while longer.",
+    waitingLine: "They are answering you",
+    inputLabel: "Speak to the host",
+    inputPlaceholder: "Answer — or ask back, refuse, stay silent…",
+    inputWaitingPlaceholder: "They are watching you…",
+    emptyInputError: "Say something — answer, ask back, or refuse.",
+    turnError: "The words caught halfway and the reception broke off. What you said is already spoken; tap \u201cSay it again\u201d and they will pick up where you left off — no need to retype.",
+    boardError: "The door would not open just now. Your conversation is all still here; entering later is fine too.",
+  },
+  nightishPattern: "黄昏|傍晚|夜晚|晚上|深夜|午夜|dusk|evening|night|midnight",
+  sceneRules: [
+    { phasePattern: "黄昏|傍晚|dusk|evening", theme: "dusk" },
+    { phasePattern: "夜晚|晚上|深夜|午夜|night|midnight", theme: "night" },
+  ],
+  sceneVisuals: [{ alt: "A corner of this world" }],
+  chat: {
+    ...NEUTRAL_PACK_UI.chat,
+    entryLabel: "Chat with {name}",
+    shortLabel: "Chat",
+    backLabel: "← Back to the story",
+    historyLabel: "Conversation",
+    inputLabel: "Speak to {name}",
+    inputPlaceholder: "Say something…",
+    inputWaitingPlaceholder: "They are thinking…",
+    sendLabel: "Send",
+    stopLabel: "Ask them to stop",
+    waitingLine: "They are thinking",
+    emptyInputError: "Say something before sending.",
+    turnError: "That line never reached them. Tap \u201cSay it again\u201d and they will pick up where you left off — no need to retype.",
+    retryLabel: "Say it again",
+    openingFallback: "They look at you, waiting for you to speak first.",
+  },
+};
+
+function neutralPackUi(language?: string): PackUi {
+  const primary = String(language ?? "").trim().toLowerCase().split("-")[0];
+  return primary === "en" ? NEUTRAL_PACK_UI_EN : NEUTRAL_PACK_UI;
+}
+
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-/** Deep-merge a pack's ui section over the neutral default. */
-export function mergePackUi(raw: unknown): PackUi {
-  if (!isObject(raw)) return NEUTRAL_PACK_UI;
+/** Deep-merge a pack's ui section over the neutral default for the
+ *  effective language. Pack copy wins field by field; only the
+ *  framework default underneath changes language. */
+export function mergePackUi(raw: unknown, language?: string): PackUi {
+  const neutral = neutralPackUi(language);
+  if (!isObject(raw)) {
+    return language ? { ...neutral, language } : neutral;
+  }
   const merge = (base: unknown, over: unknown): unknown => {
     if (isObject(base) && isObject(over)) {
       const out: Record<string, unknown> = { ...base };
@@ -319,7 +400,9 @@ export function mergePackUi(raw: unknown): PackUi {
     }
     return over === undefined ? base : over;
   };
-  return merge(NEUTRAL_PACK_UI, raw) as PackUi;
+  const merged = merge(neutral, raw) as PackUi;
+  if (language) merged.language = language;
+  return merged;
 }
 
 export interface SceneTheme {

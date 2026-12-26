@@ -1014,3 +1014,53 @@ test('stills: clothing detail past the old head-truncation is anchored per perso
   assert.ok(!prompt.includes('晚香玉'), 'pure-scent sentences carry no drawable fact');
   assert.ok(!prompt.includes('白花香气'), 'scent tail of appearance section dropped');
 });
+
+// --- output language ---------------------------------------------------------
+
+import {
+  normalizeLanguage, languageOf, outputLanguageDirective, dictionaryKey,
+} from '../index.js';
+
+test('language: normalization, pack declaration, override, default', () => {
+  assert.equal(normalizeLanguage('en-us'), 'en-US');
+  assert.equal(normalizeLanguage('ZH_cn'), 'zh-CN');
+  assert.equal(normalizeLanguage('not a language!'), null);
+  assert.equal(languageOf(seed), 'zh-CN');
+  assert.equal(languageOf({ pack: { language: 'en' } }), 'en');
+  assert.equal(languageOf({ pack: { language: 'en' } }, 'ja'), 'ja');
+  assert.equal(languageOf({ pack: { language: 'bogus tag' } }), 'zh-CN');
+  assert.equal(dictionaryKey('en-GB'), 'en');
+  assert.equal(dictionaryKey('fr'), 'zh');
+});
+
+test('language: default injects nothing; en directive rides all three prompts', () => {
+  assert.equal(outputLanguageDirective('zh-CN'), '');
+  const enSeed = { ...seed, pack: { ...seed.pack, language: 'en' } };
+  const s = journeyState();
+  for (const { system } of [
+    buildPrompt(s, enSeed, 'look around'),
+    buildReceptionPrompt(enSeed, { message: 'hello', history: [], draft: {}, angela: {} }),
+    buildChatPrompt(s, enSeed, { character: 'Angela', kind: 'opening' }),
+  ]) {
+    assert.match(system, /Output language: write every player-visible string in English \(en\)/);
+    assert.match(system, /must not be translated/);
+  }
+  // Default path is byte-identical to a seed with no language at all.
+  const zhSeed = { ...seed, pack: { ...seed.pack, language: 'zh-CN' } };
+  assert.equal(
+    buildPrompt(s, zhSeed, '观察').system,
+    buildPrompt(s, seed, '观察').system,
+  );
+});
+
+test('language: fallback options follow the configured language', () => {
+  const enSeed = { ...seed, pack: { ...seed.pack, language: 'en' } };
+  const initial = createInitialState(enSeed, { playerName: 'Guest' });
+  assert.ok(initial.options.every((o) => !/[一-鿿]/.test(o)));
+  const settled = applySettlement(journeyState(), { narration: 'Noon.', options: [] },
+    { seed: enSeed });
+  assert.equal(settled.state.options.length, 3);
+  assert.ok(settled.state.options.every((o) => !/[一-鿿]/.test(o)));
+  const zhInitial = createInitialState(seed, { playerName: 'Guest' });
+  assert.ok(zhInitial.options.every((o) => /[一-鿿]/.test(o)));
+});

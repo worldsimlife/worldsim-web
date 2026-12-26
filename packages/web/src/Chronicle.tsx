@@ -1,188 +1,405 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { api, type ApiResponse } from "./api";
-
-type Detail = ApiResponse<typeof api, "getJourney">;
-type Turn = Detail["turns"][number];
+import {
+  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  type RefObject,
+} from "react";
+import { api } from "./api";
+import { FullscreenImage } from "./FullscreenImage";
+import { stringsFor } from "./i18n";
 
 /* ================= 编年史 =================
-   长篇阅读的结构：按天分章、章节折叠；每幕默认只露标题、时地与
-   一句概要，点开读全文。渲染只覆盖窗口内的幕次（每章一段），
-   几百幕也只挂几十行；打开时定位到最近进度，搜索与目录跳转
-   负责把人送到任意一幕。数据原样，只换读法。 */
+   小说阅读式：连续正文流，按天成章、幕标题作节，正文直接展开。
+   幕次向后台分页取数：打开只取最新一批，上下滚动到边缘才取相邻
+   一批（搜索与跳天也走后台），已取批次留在缓存里，DOM 只渲染
+   窗口内的一段，几百幕也不吃力。每幕已生成的剧照随幕显示，
+   图片在幕次接近视口时才单独取，尺寸预先占位，正文先到、图
+   后到不跳动；没有剧照的幕不留占位。 */
 
-const CHUNK = 20;
-const SEARCH_RENDER_LIMIT = 30;
+const BATCH = 12;
+const MAX_RENDER = 48;
+const SEARCH_PAGE = 30;
 
-interface Chapter {
+export interface ChronicleTurn {
+  id: string;
+  idx: number;
+  playerAction: string;
+  narrative: string;
   day: number;
-  turns: Turn[];
-  phases: string[];
-  locations: string[];
+  phase: string;
+  location: string;
+  sceneTitle: string;
+  hasSnapshot?: boolean;
+  still: { id: string; dataUrl?: string } | null;
 }
 
-interface Window {
-  start: number;
-  end: number;
+interface DayIndex {
+  day: number;
+  count: number;
+  firstIdx: number;
 }
 
-function firstSentence(narrative: string): string {
-  const flat = narrative.replace(/\s+/g, " ").trim();
-  const match = flat.match(/^[^。！？…]+[。！？…]?/);
-  const sentence = (match?.[0] ?? flat).trim();
-  return sentence.length > 72 ? `${sentence.slice(0, 72)}…` : sentence;
+interface Batch {
+  turns: ChronicleTurn[];
+  total: number;
+  days: DayIndex[];
+  prev: { day: number; phase: string } | null;
+  hasEarlier: boolean;
+  hasLater: boolean;
 }
 
-function snippetAround(turn: Turn, query: string): { before: string; hit: string; after: string } {
-  const fields = [turn.narrative, turn.playerAction, turn.sceneTitle, turn.location];
-  for (const field of fields) {
-    const idx = field.indexOf(query);
-    if (idx >= 0) {
-      const flat = field.replace(/\s+/g, " ");
-      const flatIdx = flat.indexOf(query);
-      const start = Math.max(0, flatIdx - 22);
-      const end = Math.min(flat.length, flatIdx + query.length + 34);
-      return {
-        before: `${start > 0 ? "…" : ""}${flat.slice(start, flatIdx)}`,
-        hit: query,
-        after: `${flat.slice(flatIdx + query.length, end)}${end < flat.length ? "…" : ""}`,
-      };
-    }
-  }
-  return { before: firstSentence(turn.narrative), hit: "", after: "" };
+interface SearchHit {
+  id: string;
+  idx: number;
+  day: number;
+  phase: string;
+  location: string;
+  sceneTitle: string;
+  snippet: { before: string; hit: string; after: string };
+}
+
+interface Range {
+  lo: number;
+  hi: number;
+}
+
+/** 单幕剧照：接近视口才取图，16/9 占位先撑住版面，图到淡入。 */
+function SceneStill({
+  journeyId,
+  turn,
+  language,
+  scrollRef,
+  cache,
+  onOpen,
+}: {
+  journeyId: string;
+  turn: ChronicleTurn;
+  language?: string;
+  scrollRef: RefObject<HTMLDivElement | null>;
+  cache: RefObject<Map<string, string>>;
+  onOpen: (src: string, alt: string) => void;
+}) {
+  const s = stringsFor(language);
+  const stillId = turn.still?.id ?? "";
+  const [url, setUrl] = useState<string | null>(
+    () => turn.still?.dataUrl ?? cache.current.get(stillId) ?? null,
+  );
+  const boxRef = useRef<HTMLButtonElement | null>(null);
+  const alt = s.stillAlt(turn.location, turn.sceneTitle);
+
+  useEffect(() => {
+    if (url || !stillId) return;
+    const box = boxRef.current;
+    if (!box) return;
+    let cancelled = false;
+    const load = () => {
+      api
+        .getTurnStill({ journeyId, turnNo: turn.idx })
+        .then((data) => {
+          const still = (data as { still: { id: string; dataUrl: string } | null }).still;
+          if (cancelled || !still) return;
+          cache.current.set(still.id, still.dataUrl);
+          setUrl(still.dataUrl);
+        })
+        .catch(() => { /* 取图失败就留占位底色，正文不受影响 */ });
+    };
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          observer.disconnect();
+          load();
+        }
+      },
+      { root: scrollRef.current, rootMargin: "900px 0px" },
+    );
+    observer.observe(box);
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+    };
+  }, [url, stillId, journeyId, turn.idx, scrollRef, cache]);
+
+  return (
+    <button
+      ref={boxRef}
+      type="button"
+      aria-label={alt}
+      onClick={() => url && onOpen(url, alt)}
+      className={`my-4 block aspect-[16/9] w-full overflow-hidden rounded-[var(--radius)] bg-[var(--surface)] ${url ? "cursor-zoom-in" : "cursor-default"}`}
+    >
+      {url && (
+        <img
+          src={url}
+          alt={alt}
+          loading="lazy"
+          decoding="async"
+          className="h-full w-full object-cover"
+        />
+      )}
+    </button>
+  );
 }
 
 export function Chronicle({
-  turns,
-  memories,
+  journeyId,
+  language,
+  seedTurns,
+  totalTurns,
   people,
   active,
   scrollRef,
   savedScrollRef,
   onFork,
 }: {
-  turns: Turn[];
-  memories: string[];
+  journeyId: string;
+  language?: string;
+  seedTurns: ChronicleTurn[];
+  totalTurns: number;
   people: string[];
   active: boolean;
-  onFork?: (turn: Turn) => void;
+  onFork?: (turn: ChronicleTurn) => void;
   scrollRef: RefObject<HTMLDivElement | null>;
   savedScrollRef: RefObject<number | null>;
 }) {
-  const chapters = useMemo<Chapter[]>(() => {
-    const byDay = new Map<number, Turn[]>();
-    for (const turn of turns) {
-      const list = byDay.get(turn.day) ?? [];
-      list.push(turn);
-      byDay.set(turn.day, list);
-    }
-    return [...byDay.entries()]
-      .sort(([a], [b]) => a - b)
-      .map(([day, dayTurns]) => ({
-        day,
-        turns: dayTurns,
-        phases: [...new Set(dayTurns.map((t) => t.phase))],
-        locations: [...new Set(dayTurns.map((t) => t.location))],
-      }));
-  }, [turns]);
-
-  const indexById = useMemo(
-    () => new Map(turns.map((t, i) => [t.id, i])),
-    [turns],
-  );
-  const latestTurn = turns[turns.length - 1];
-  const latestDay = chapters[chapters.length - 1]?.day;
-
-  const [openDays, setOpenDays] = useState<number[]>(() =>
-    latestDay !== undefined ? [latestDay] : [],
-  );
-  const [openScenes, setOpenScenes] = useState<string[]>([]);
-  const [windows, setWindows] = useState<Record<number, Window>>({});
+  const s = stringsFor(language);
+  const cacheRef = useRef(new Map<number, ChronicleTurn>());
+  const stillCacheRef = useRef(new Map<string, string>());
+  const [range, setRange] = useState<Range | null>(() => {
+    for (const t of seedTurns) cacheRef.current.set(t.idx, t);
+    if (!seedTurns.length) return null;
+    const hi = seedTurns[seedTurns.length - 1].idx;
+    return { lo: Math.max(seedTurns[0].idx, hi - BATCH + 1), hi };
+  });
+  const [total, setTotal] = useState(totalTurns);
+  const [days, setDays] = useState<DayIndex[]>([]);
+  const [prevMeta, setPrevMeta] = useState<{ day: number; phase: string } | null>(null);
+  const [loading, setLoading] = useState<"earlier" | "later" | "jump" | null>(null);
+  const [loadError, setLoadError] = useState(false);
   const [query, setQuery] = useState("");
-  const [searchShown, setSearchShown] = useState(SEARCH_RENDER_LIMIT);
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [hitsTotal, setHitsTotal] = useState(0);
+  const [searching, setSearching] = useState(false);
   const [highlightId, setHighlightId] = useState<string | null>(null);
-  // 「记下的事」最近在前、默认展开最近几条：正序折叠时打开
-  // 永远先看到接待大厅的旧条目，新记下的事沉在最底部，
-  // 看起来像一直没变。全部条目可展开，编号保留编年顺序。
-  const [memoriesOpen, setMemoriesOpen] = useState(true);
-  const [memoriesExpanded, setMemoriesExpanded] = useState(false);
-  const recentMemories = useMemo(
-    () =>
-      memories
-        .map((text, i) => ({ text, n: i + 1 }))
-        .reverse(),
-    [memories],
-  );
-  const shownMemories = memoriesExpanded
-    ? recentMemories
-    : recentMemories.slice(0, 6);
-  const [pendingScrollTarget, setPendingScrollTarget] = useState<string | null>(null);
+  const [fullscreen, setFullscreen] = useState<{ src: string; alt: string } | null>(null);
+  const [, setCacheTick] = useState(0);
 
+  const rangeRef = useRef(range);
+  rangeRef.current = range;
+  const totalRef = useRef(total);
+  totalRef.current = total;
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const queryRef = useRef(query);
+  queryRef.current = query;
+  const loadingRef = useRef(loading);
+  loadingRef.current = loading;
   const visitedRef = useRef(false);
+  // 首开定位完成前哨兵不工作：否则打开瞬间顶部哨兵先触发展开，
+  // 阅读位置停不到最新幕。
+  const readyRef = useRef(false);
+  const interactedRef = useRef(false);
   const preSearchScrollRef = useRef<number | null>(null);
-  const prependAdjustRef = useRef<{ height: number; top: number } | null>(null);
+  const anchorRef = useRef<{ id: string; top: number } | null>(null);
+  const [pendingScroll, setPendingScroll] = useState<{ target: string; nonce: number } | null>(null);
+  const scrollNonceRef = useRef(0);
+  const requestScroll = (target: string) =>
+    setPendingScroll({ target, nonce: (scrollNonceRef.current += 1) });
+  const topSentinelRef = useRef<HTMLDivElement | null>(null);
+  const bottomSentinelRef = useRef<HTMLDivElement | null>(null);
 
-  // 新幕落下时，最新章节保持展开，窗口跟到末尾（当前进度）。
-  const turnCount = turns.length;
-  const prevTurnCountRef = useRef(turnCount);
+  const mergeBatch = useCallback((batch: Batch) => {
+    for (const t of batch.turns) cacheRef.current.set(t.idx, t);
+    setTotal(batch.total);
+    setDays(batch.days);
+    setCacheTick((n) => n + 1);
+  }, []);
+
+  const fetchBatch = useCallback(
+    async (args: Record<string, number>): Promise<Batch> => {
+      const batch = (await api.getChronicleTurns({
+        journeyId,
+        limit: BATCH,
+        ...args,
+      })) as unknown as Batch;
+      mergeBatch(batch);
+      return batch;
+    },
+    [journeyId, mergeBatch],
+  );
+
+  // 主舞台新幕落下：种子幕次并入缓存；正读到末尾就跟到新末尾，
+  // 正在回溯则不打扰。
+  const seedKey = seedTurns.map((t) => t.idx).join(",");
   useEffect(() => {
-    if (turnCount === prevTurnCountRef.current) return;
-    prevTurnCountRef.current = turnCount;
-    if (latestDay !== undefined) {
-      setOpenDays((days) => (days.includes(latestDay) ? days : [...days, latestDay]));
-      setWindows((w) => {
-        const chapter = chapters.find((c) => c.day === latestDay);
-        if (!chapter) return w;
-        const len = chapter.turns.length;
-        return { ...w, [latestDay]: { start: Math.max(0, len - CHUNK), end: len } };
-      });
-    }
-  }, [turnCount, latestDay, chapters]);
+    for (const t of seedTurns) cacheRef.current.set(t.idx, t);
+    setTotal((prev) => Math.max(prev, totalTurns));
+    setRange((r) => {
+      if (!seedTurns.length) return r;
+      const hi = seedTurns[seedTurns.length - 1].idx;
+      if (!r) return { lo: Math.max(seedTurns[0].idx, hi - BATCH + 1), hi };
+      return r.hi >= totalTurns - 2 && hi > r.hi ? { ...r, hi } : r;
+    });
+    setCacheTick((n) => n + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seedKey, totalTurns]);
 
-  function windowFor(chapter: Chapter): Window {
-    const saved = windows[chapter.day];
-    if (saved) {
-      return {
-        start: Math.min(saved.start, Math.max(0, chapter.turns.length - 1)),
-        end: Math.min(Math.max(saved.end, saved.start + 1), chapter.turns.length),
-      };
-    }
-    const len = chapter.turns.length;
-    return chapter.day === latestDay
-      ? { start: Math.max(0, len - CHUNK), end: len }
-      : { start: 0, end: Math.min(CHUNK, len) };
+  function recordAnchor(idx: number) {
+    const turn = cacheRef.current.get(idx);
+    const el = turn ? document.getElementById(`chronicle-scene-${turn.id}`) : null;
+    anchorRef.current = turn && el
+      ? { id: turn.id, top: el.getBoundingClientRect().top }
+      : null;
   }
 
-  function scrollToScene(id: string) {
-    setPendingScrollTarget(`chronicle-scene-${id}`);
-  }
+  // 窗口伸缩后把锚定幕次放回原屏幕位置，阅读不跳。
+  useLayoutEffect(() => {
+    const anchor = anchorRef.current;
+    const container = scrollRef.current;
+    if (!anchor || !container) return;
+    anchorRef.current = null;
+    const el = document.getElementById(`chronicle-scene-${anchor.id}`);
+    if (el) container.scrollTop += el.getBoundingClientRect().top - anchor.top;
+  }, [range, scrollRef]);
 
-  // 跳转目标渲染出来后再滚过去；抽屉的滚动容器就是阅读面。
   useEffect(() => {
-    if (pendingScrollTarget === null || !active) return;
+    if (!pendingScroll || !active) return;
     const raf = requestAnimationFrame(() => {
       document
-        .getElementById(pendingScrollTarget)
+        .getElementById(pendingScroll.target)
         ?.scrollIntoView({ block: "start", behavior: "auto" });
-      setPendingScrollTarget(null);
+      setPendingScroll(null);
     });
     return () => cancelAnimationFrame(raf);
-  }, [pendingScrollTarget, active, openDays, openScenes, windows, query]);
+  }, [pendingScroll, active]);
 
-  // 向前展开窗口时保持阅读位置不动：内容在上方长出来，滚动补偿差值。
+  const expandEarlier = useCallback(async () => {
+    const r = rangeRef.current;
+    if (!r || r.lo <= 0 || loadingRef.current) return;
+    interactedRef.current = true;
+    // 缓存里已有相邻批就直接展开，不重复取数。
+    let cachedLo = r.lo;
+    while (cachedLo > 0 && r.lo - cachedLo < BATCH && cacheRef.current.has(cachedLo - 1)) {
+      cachedLo -= 1;
+    }
+    recordAnchor(r.lo);
+    if (cachedLo < r.lo && (r.lo - cachedLo >= BATCH || cachedLo === 0)) {
+      setRange({ lo: cachedLo, hi: Math.min(r.hi, cachedLo + MAX_RENDER - 1) });
+      return;
+    }
+    setLoading("earlier");
+    setLoadError(false);
+    try {
+      const batch = await fetchBatch({ beforeIdx: r.lo });
+      if (!batch.turns.length) return;
+      const lo = batch.turns[0].idx;
+      setPrevMeta(batch.prev);
+      recordAnchor(r.lo);
+      setRange({ lo, hi: Math.min(r.hi, lo + MAX_RENDER - 1) });
+    } catch {
+      setLoadError(true);
+    } finally {
+      setLoading(null);
+    }
+  }, [fetchBatch]);
+
+  const expandLater = useCallback(async () => {
+    const r = rangeRef.current;
+    if (!r || r.hi >= totalRef.current - 1 || loadingRef.current) return;
+    interactedRef.current = true;
+    let cachedHi = r.hi;
+    while (
+      cachedHi < totalRef.current - 1 &&
+      cachedHi - r.hi < BATCH &&
+      cacheRef.current.has(cachedHi + 1)
+    ) {
+      cachedHi += 1;
+    }
+    recordAnchor(r.hi);
+    if (cachedHi > r.hi && (cachedHi - r.hi >= BATCH || cachedHi >= totalRef.current - 1)) {
+      setRange({ lo: Math.max(r.lo, cachedHi - MAX_RENDER + 1), hi: cachedHi });
+      return;
+    }
+    setLoading("later");
+    setLoadError(false);
+    try {
+      const batch = await fetchBatch({ afterIdx: r.hi });
+      if (!batch.turns.length) return;
+      const hi = batch.turns[batch.turns.length - 1].idx;
+      recordAnchor(r.hi);
+      setRange({ lo: Math.max(r.lo, hi - MAX_RENDER + 1), hi });
+    } catch {
+      setLoadError(true);
+    } finally {
+      setLoading(null);
+    }
+  }, [fetchBatch]);
+
+  // 上下边缘哨兵：滚近边缘自动取相邻一批，不用点链接。
   useEffect(() => {
-    const adjust = prependAdjustRef.current;
     const container = scrollRef.current;
-    if (!adjust || !container) return;
-    prependAdjustRef.current = null;
-    container.scrollTop = adjust.top + (container.scrollHeight - adjust.height);
-  }, [windows, scrollRef]);
+    if (!container) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!activeRef.current || !readyRef.current || queryRef.current.trim()) return;
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          if (entry.target === topSentinelRef.current) void expandEarlier();
+          else if (entry.target === bottomSentinelRef.current) void expandLater();
+        }
+      },
+      { root: container, rootMargin: "700px 0px" },
+    );
+    if (topSentinelRef.current) observer.observe(topSentinelRef.current);
+    if (bottomSentinelRef.current) observer.observe(bottomSentinelRef.current);
+    return () => observer.disconnect();
+  }, [scrollRef, expandEarlier, expandLater, range]);
 
-  // 第一次打开定位到最近一幕；之后回来恢复离开时的阅读位置。
+  const jumpToBatch = useCallback(
+    async (args: Record<string, number>, targetIdx?: number) => {
+      interactedRef.current = true;
+      setLoading("jump");
+      setLoadError(false);
+      try {
+        const batch = await fetchBatch(args);
+        if (!batch.turns.length) return;
+        const lo = batch.turns[0].idx;
+        const hi = batch.turns[batch.turns.length - 1].idx;
+        setPrevMeta(batch.prev);
+        setRange({ lo, hi });
+        const target =
+          batch.turns.find((t) => t.idx === targetIdx) ?? batch.turns[0];
+        setHighlightId(target.id);
+        requestScroll(`chronicle-scene-${target.id}`);
+      } catch {
+        setLoadError(true);
+      } finally {
+        setLoading(null);
+      }
+    },
+    [fetchBatch],
+  );
+
+  // 第一次打开：只取最新一批（种子幕次先撑住画面），停在当前进度；
+  // 之后回来恢复离开时的阅读位置。
   useEffect(() => {
     if (!active) return;
     if (!visitedRef.current) {
       visitedRef.current = true;
-      if (latestTurn) scrollToScene(latestTurn.id);
+      void (async () => {
+        try {
+          const batch = await fetchBatch({});
+          if (!batch.turns.length || interactedRef.current) return;
+          const lo = batch.turns[0].idx;
+          const hi = batch.turns[batch.turns.length - 1].idx;
+          setPrevMeta(batch.prev);
+          setRange({ lo, hi });
+          requestScroll(
+            `chronicle-scene-${batch.turns[batch.turns.length - 1].id}`,
+          );
+        } catch {
+          setLoadError(true);
+        } finally {
+          readyRef.current = true;
+        }
+      })();
       return;
     }
     const saved = savedScrollRef.current;
@@ -196,35 +413,47 @@ export function Chronicle({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
 
-  function jumpToScene(turn: Turn, expand: boolean) {
-    const chapter = chapters.find((c) => c.day === turn.day);
-    if (chapter) {
-      const index = chapter.turns.findIndex((t) => t.id === turn.id);
-      const win = windowFor(chapter);
-      if (index >= 0 && (index < win.start || index >= win.end)) {
-        setWindows((w) => ({
-          ...w,
-          [chapter.day]: {
-            start: Math.min(win.start, index),
-            end: Math.max(win.end, index + 1),
-          },
-        }));
-      }
+  // 搜索走后台：防抖后取命中幕次列表，点一幕以其为中心取批跳读。
+  const trimmedQuery = query.trim();
+  useEffect(() => {
+    if (!trimmedQuery) {
+      setHits([]);
+      setHitsTotal(0);
+      return;
     }
-    setOpenDays((days) => (days.includes(turn.day) ? days : [...days, turn.day]));
-    if (expand) {
-      setOpenScenes((ids) => (ids.includes(turn.id) ? ids : [...ids, turn.id]));
-    }
-    setHighlightId(turn.id);
-    scrollToScene(turn.id);
-  }
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      api
+        .searchChronicle({ journeyId, query: trimmedQuery, limit: SEARCH_PAGE, offset: 0 })
+        .then((data) => {
+          if (queryRef.current.trim() !== trimmedQuery) return;
+          const result = data as unknown as { hits: SearchHit[]; total: number };
+          setHits(result.hits);
+          setHitsTotal(result.total);
+        })
+        .catch(() => {
+          if (queryRef.current.trim() === trimmedQuery) setLoadError(true);
+        })
+        .finally(() => {
+          if (queryRef.current.trim() === trimmedQuery) setSearching(false);
+        });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [trimmedQuery, journeyId]);
 
-  function jumpToDay(day: number) {
-    const chapter = chapters.find((c) => c.day === day);
-    if (!chapter) return;
-    setOpenDays((days) => (days.includes(day) ? days : [...days, day]));
-    setHighlightId(null);
-    setPendingScrollTarget(`chronicle-chapter-${day}`);
+  async function showMoreHits() {
+    try {
+      const data = (await api.searchChronicle({
+        journeyId,
+        query: trimmedQuery,
+        limit: SEARCH_PAGE,
+        offset: hits.length,
+      })) as unknown as { hits: SearchHit[]; total: number };
+      setHits((prev) => [...prev, ...data.hits]);
+      setHitsTotal(data.total);
+    } catch {
+      setLoadError(true);
+    }
   }
 
   function onQueryChange(next: string) {
@@ -233,7 +462,6 @@ export function Chronicle({
       preSearchScrollRef.current = container.scrollTop;
     }
     setQuery(next);
-    setSearchShown(SEARCH_RENDER_LIMIT);
     if (next && container) container.scrollTop = 0;
   }
 
@@ -249,454 +477,287 @@ export function Chronicle({
     }
   }
 
-  const trimmedQuery = query.trim();
-  const results = useMemo(() => {
-    if (!trimmedQuery) return [];
-    return turns.filter(
-      (t) =>
-        t.narrative.includes(trimmedQuery) ||
-        t.playerAction.includes(trimmedQuery) ||
-        t.sceneTitle.includes(trimmedQuery) ||
-        t.location.includes(trimmedQuery) ||
-        t.phase.includes(trimmedQuery) ||
-        `第${t.day}天`.includes(trimmedQuery),
-    );
-  }, [turns, trimmedQuery]);
+  // 工具行贴底：软键盘弹出时随键盘上移，不被键盘盖住也不顶飞版面。
+  const [keyboardInset, setKeyboardInset] = useState(0);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const update = () =>
+      setKeyboardInset(Math.max(0, window.innerHeight - vv.height - vv.offsetTop));
+    update();
+    vv.addEventListener("resize", update);
+    vv.addEventListener("scroll", update);
+    return () => {
+      vv.removeEventListener("resize", update);
+      vv.removeEventListener("scroll", update);
+    };
+  }, []);
 
   const peopleChips = useMemo(
     () => [...new Set(people.map((p) => p.split("·")[0]?.trim() ?? p).filter(Boolean))],
     [people],
   );
 
-  if (turns.length === 0) {
+  if (total === 0 && !range) {
     return (
       <p className="py-10 text-center font-serif text-sm text-[var(--dim)]">
-        编年史还空白——第一幕尚未落笔。
+        {s.chronicleEmpty}
       </p>
     );
   }
 
+  const visible: ChronicleTurn[] = [];
+  if (range) {
+    for (let idx = range.lo; idx <= range.hi; idx += 1) {
+      const turn = cacheRef.current.get(idx);
+      if (turn) visible.push(turn);
+    }
+  }
+  const latestIdx = total - 1;
+
   return (
-    <div className="pb-10">
-      {/* 目录与搜索：贴在阅读面顶部，随时跳走、随时回来 */}
-      <div className="sticky top-0 z-10 -mx-5 bg-[var(--bg)]/95 px-5 pb-3 pt-4 backdrop-blur sm:-mx-7 sm:px-7">
-        <div className="flex gap-2">
+    <div className="flex min-w-0 flex-1 flex-col">
+      {loadError && (
+        <p role="status" className="pt-3 text-center text-sm text-[var(--blood)]">
+          {s.chronicleUnavailable}
+        </p>
+      )}
+
+      {trimmedQuery ? (
+        <div className="pt-3">
+          <p role="status" className="text-sm text-[var(--dim)]">
+            {searching
+              ? s.loadingScenes
+              : `${s.searchHits(trimmedQuery, hitsTotal)}${hitsTotal > 0 ? s.searchJumpHint : s.searchRetryHint}`}
+          </p>
+          <ol className="mt-2 divide-y divide-[var(--border)]">
+            {hits.map((hit) => (
+              <li key={hit.id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearQuery(false);
+                    void jumpToBatch({ aroundIdx: hit.idx }, hit.idx);
+                  }}
+                  className="w-full py-3.5 text-left"
+                >
+                  <span className="flex flex-wrap items-baseline gap-x-2.5">
+                    <span className="font-serif text-[16px] font-bold">
+                      {s.sceneTitleDisplay(hit.sceneTitle)}
+                    </span>
+                    <span className="text-xs text-[var(--dim)]">
+                      {s.dayPhaseLocation(hit.day, s.phase(hit.phase), hit.location)}
+                    </span>
+                  </span>
+                  <span className="mt-1 block font-serif text-sm leading-relaxed text-[var(--dim)]">
+                    {hit.snippet.before}
+                    {hit.snippet.hit && (
+                      <mark className="rounded-sm bg-[var(--accent)]/30 px-0.5 text-[var(--text)]">
+                        {hit.snippet.hit}
+                      </mark>
+                    )}
+                    {hit.snippet.after}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ol>
+          {hitsTotal > hits.length && (
+            <button
+              type="button"
+              onClick={() => void showMoreHits()}
+              className="mt-3 w-full rounded-full border border-[var(--border)] py-2.5 text-sm text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text)]"
+            >
+              {s.showMoreScenes(Math.min(SEARCH_PAGE, hitsTotal - hits.length), hitsTotal)}
+            </button>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-1.5 pt-3">
+            <span className="mr-1 text-xs text-[var(--dim)]">
+              {s.chronicleTotals(total, days.length || visible[visible.length - 1]?.day || 1)}
+            </span>
+            {peopleChips.map((name) => (
+              <button
+                key={name}
+                type="button"
+                aria-pressed={trimmedQuery === name}
+                onClick={() => onQueryChange(name)}
+                className="rounded-full bg-[var(--surface)] px-3 py-1 text-[13px] text-[var(--dim)] transition-colors hover:text-[var(--text)]"
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+
+          <div ref={topSentinelRef} aria-hidden="true" className="h-px" />
+          {loading === "earlier" && (
+            <p role="status" className="py-2 text-center text-xs text-[var(--dim)]">
+              {s.loadingScenes}
+            </p>
+          )}
+          {visible.map((turn) => {
+            const prev = cacheRef.current.get(turn.idx - 1)
+              ?? (range && turn.idx === range.lo ? prevMeta : null);
+            const newDay = !prev || prev.day !== turn.day;
+            const newPhase = newDay || prev.phase !== turn.phase;
+            const canFork = onFork && turn.hasSnapshot && turn.idx < latestIdx;
+            return (
+              <div key={turn.id} className="min-w-0">
+                {newDay && (
+                  <h3 className="mt-8 border-t border-[var(--border)] pt-6 text-center font-serif text-[19px] font-black">
+                    {s.dayTitle(turn.day)}
+                  </h3>
+                )}
+                {newPhase && (
+                  <p className="pb-1 pt-5 text-center text-[11px] tracking-[0.35em] text-[var(--accent)]">
+                    {s.phase(turn.phase)}
+                  </p>
+                )}
+                <article
+                  id={`chronicle-scene-${turn.id}`}
+                  className={`-mx-2 scroll-mt-2 rounded-[var(--radius)] px-2 py-1 ${
+                    highlightId === turn.id
+                      ? "bg-[var(--surface)] ring-1 ring-[var(--accent)]/60"
+                      : ""
+                  }`}
+                >
+                  <div className="flex flex-wrap items-baseline gap-x-2.5 pt-3">
+                    <h4 className="font-serif text-[16px] font-bold">
+                      {s.sceneTitleDisplay(turn.sceneTitle)}
+                    </h4>
+                    <span className="text-xs text-[var(--dim)]">
+                      {s.sceneDayPhase(turn.idx + 1, s.phase(turn.phase), turn.location)}
+                    </span>
+                    {turn.idx === latestIdx && (
+                      <span className="text-xs font-bold text-[var(--accent)]">
+                        {s.currentProgress}
+                      </span>
+                    )}
+                    {canFork && (
+                      <button
+                        type="button"
+                        onClick={() => onFork(turn)}
+                        className="ml-auto shrink-0 text-xs text-[var(--dim)] underline-offset-4 transition-colors hover:text-[var(--accent)] hover:underline"
+                      >
+                        {s.forkHere}
+                      </button>
+                    )}
+                  </div>
+                  {turn.playerAction && (
+                    <p className="mb-4 mt-3 text-right font-serif text-[15px] italic leading-relaxed text-[var(--dim)]">
+                      — {turn.playerAction}
+                    </p>
+                  )}
+                  <div className="mt-2">
+                    {turn.narrative.split(/\n\s*\n/).map((para, pi) => (
+                      <p key={pi} className="mb-4 font-serif text-[16px] leading-[1.95]">
+                        {para.trim()}
+                      </p>
+                    ))}
+                  </div>
+                  {turn.still && (
+                    <SceneStill
+                      journeyId={journeyId}
+                      turn={turn}
+                      language={language}
+                      scrollRef={scrollRef}
+                      cache={stillCacheRef}
+                      onOpen={(src, alt) => setFullscreen({ src, alt })}
+                    />
+                  )}
+                </article>
+              </div>
+            );
+          })}
+          <div ref={bottomSentinelRef} aria-hidden="true" className="h-px" />
+          {loading === "later" && (
+            <p role="status" className="py-2 text-center text-xs text-[var(--dim)]">
+              {s.loadingScenes}
+            </p>
+          )}
+          {range && range.hi >= latestIdx && (
+            <p className="pb-8 pt-6 text-center text-xs text-[var(--dim)]">{s.storyStopsHere}</p>
+          )}
+        </>
+      )}
+
+      {/* 工具行贴底小胶囊：中上留给正文，搜索占主要宽度，跳天与回当前收成小按钮 */}
+      <div
+        className="sticky z-10 -mx-5 mt-auto border-t border-[var(--border)]/60 bg-[var(--bg)]/85 px-5 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 backdrop-blur sm:-mx-7 sm:px-7"
+        style={{ bottom: keyboardInset }}
+      >
+        <div className="flex items-center gap-1.5">
           <label htmlFor="chronicle-search" className="sr-only">
-            按人物或关键词搜索幕次
+            {s.searchScenes}
           </label>
           <input
             id="chronicle-search"
             type="search"
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
-            placeholder="搜人物或关键词"
-            className="min-w-0 flex-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-[15px] outline-none transition-colors focus:border-[var(--accent)]"
+            placeholder={s.searchPlaceholder}
+            className="h-8 min-h-8 min-w-0 flex-1 rounded-full border border-[var(--border)] bg-[var(--surface)]/80 px-3 text-[13px] outline-none transition-colors focus:border-[var(--accent)]"
           />
           {query && (
             <button
               type="button"
               onClick={() => clearQuery()}
-              className="shrink-0 rounded-full border border-[var(--border)] px-4 py-2.5 text-sm text-[var(--dim)] transition-colors hover:text-[var(--text)]"
+              className="h-8 min-h-8 shrink-0 rounded-full border border-[var(--border)] px-2.5 text-xs text-[var(--dim)] transition-colors hover:text-[var(--text)]"
             >
-              清除
+              {s.clear}
             </button>
           )}
-        </div>
-        <div className="mt-2.5 flex items-center gap-2">
           <label htmlFor="chronicle-day" className="sr-only">
-            跳到某一天
+            {s.jumpToDay}
           </label>
           <select
             id="chronicle-day"
-            aria-label="跳到某一天"
+            aria-label={s.jumpToDay}
             value=""
             onChange={(e) => {
               const day = Number(e.target.value);
-              if (day) jumpToDay(day);
+              if (day) void jumpToBatch({ day });
             }}
-            className="w-[7.25rem] shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
+            className="h-8 min-h-8 w-[68px] shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)]/80 px-2 text-xs outline-none focus:border-[var(--accent)]"
           >
-            <option value="">跳到某一天…</option>
-            {chapters.map((c) => (
-              <option key={c.day} value={c.day}>
-                第{c.day}天 · {c.turns.length}幕
+            <option value="">{s.jumpDayShort}</option>
+            {days.map((d) => (
+              <option key={d.day} value={d.day}>
+                {s.dayScenes(d.day, d.count)}
               </option>
             ))}
           </select>
           <button
             type="button"
-            onClick={() => latestTurn && jumpToScene(latestTurn, true)}
-            className="shrink-0 rounded-full border border-[var(--border)] px-3 py-2 text-sm transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            aria-label={s.backToProgress}
+            onClick={() => {
+              if (range && range.hi >= latestIdx) {
+                const latest = cacheRef.current.get(latestIdx);
+                if (latest) {
+                  requestScroll(`chronicle-scene-${latest.id}`);
+                  setHighlightId(latest.id);
+                  return;
+                }
+              }
+              void jumpToBatch({}, latestIdx);
+            }}
+            className="h-8 min-h-8 shrink-0 rounded-full border border-[var(--border)] px-2.5 text-xs transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
           >
-            最近一幕
-          </button>
-          <button
-            type="button"
-            onClick={() => latestTurn && jumpToScene(latestTurn, false)}
-            className="shrink-0 rounded-full border border-[var(--border)] px-3 py-2 text-sm transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
-          >
-            回到当前进度
+            {s.backToProgressShort}
           </button>
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 pt-3">
-        <span className="mr-1 text-xs text-[var(--dim)]">
-          共 {turns.length} 幕 · {chapters.length} 天
-        </span>
-        {peopleChips.length > 0 && (
-          <span className="contents">
-            {peopleChips.map((name) => (
-              <button
-                key={name}
-                type="button"
-                aria-pressed={trimmedQuery === name}
-                onClick={() => (trimmedQuery === name ? clearQuery() : onQueryChange(name))}
-                className={`rounded-full px-3 py-1 text-[13px] transition-colors ${
-                  trimmedQuery === name
-                    ? "bg-[var(--accent)] font-bold text-[var(--on-accent)]"
-                    : "bg-[var(--surface)] text-[var(--dim)] hover:text-[var(--text)]"
-                }`}
-              >
-                {name}
-              </button>
-            ))}
-          </span>
-        )}
-      </div>
 
-      {trimmedQuery ? (
-        <div className="pt-4">
-          <p role="status" className="text-sm text-[var(--dim)]">
-            「{trimmedQuery}」出现在 {results.length} 幕里
-            {results.length > 0 ? "，点一幕跳过去读全文。" : "。换个词试试。"}
-          </p>
-          <ol className="mt-2 divide-y divide-[var(--border)]">
-            {results.slice(0, searchShown).map((turn) => {
-              const snip = snippetAround(turn, trimmedQuery);
-              return (
-                <li key={turn.id}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearQuery(false);
-                      jumpToScene(turn, true);
-                    }}
-                    className="w-full py-3.5 text-left"
-                  >
-                    <span className="flex flex-wrap items-baseline gap-x-2.5">
-                      <span className="font-serif text-[16px] font-bold">《{turn.sceneTitle}》</span>
-                      <span className="text-xs text-[var(--dim)]">
-                        第{turn.day}天 · {turn.phase} · {turn.location}
-                      </span>
-                    </span>
-                    <span className="mt-1 block font-serif text-sm leading-relaxed text-[var(--dim)]">
-                      {snip.before}
-                      {snip.hit && (
-                        <mark className="rounded-sm bg-[var(--accent)]/30 px-0.5 text-[var(--text)]">
-                          {snip.hit}
-                        </mark>
-                      )}
-                      {snip.after}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
-          {results.length > searchShown && (
-            <button
-              type="button"
-              onClick={() => setSearchShown((n) => n + SEARCH_RENDER_LIMIT)}
-              className="mt-3 w-full rounded-full border border-[var(--border)] py-2.5 text-sm text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text)]"
-            >
-              再显示 {Math.min(SEARCH_RENDER_LIMIT, results.length - searchShown)} 幕（共{" "}
-              {results.length} 幕）
-            </button>
-          )}
-        </div>
-      ) : (
-        <>
-          {memories.length > 0 && (
-            <div className="border-b border-[var(--border)]">
-              <button
-                type="button"
-                aria-expanded={memoriesOpen}
-                onClick={() => setMemoriesOpen((v) => !v)}
-                className="flex w-full items-baseline justify-between gap-3 py-4 text-left"
-              >
-                <span className="font-serif text-[16px] font-bold">
-                  记下的事
-                  <span className="ml-2.5 text-xs font-normal text-[var(--dim)]">
-                    {memories.length} 条
-                  </span>
-                </span>
-                <span
-                  aria-hidden="true"
-                  className={`shrink-0 text-lg leading-none text-[var(--dim)] transition-transform duration-300 ${
-                    memoriesOpen ? "rotate-90" : ""
-                  }`}
-                >
-                  ›
-                </span>
-              </button>
-              {memoriesOpen && (
-                <div className="fade-up pb-6">
-                  <ol className="space-y-3">
-                    {shownMemories.map(({ text, n }) => (
-                      <li key={n} className="flex gap-3 font-serif text-[15px] leading-relaxed">
-                        <span className="shrink-0 font-bold text-[var(--accent)]">{n}</span>
-                        <span>{text}</span>
-                      </li>
-                    ))}
-                  </ol>
-                  {memories.length > 6 && (
-                    <button
-                      type="button"
-                      aria-expanded={memoriesExpanded}
-                      onClick={() => setMemoriesExpanded((v) => !v)}
-                      className="mt-4 text-sm text-[var(--dim)] underline-offset-4 transition-colors hover:text-[var(--text)] hover:underline"
-                    >
-                      {memoriesExpanded
-                        ? "只看最近记下的"
-                        : `展开全部 ${memories.length} 条`}
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
 
-          {chapters.map((chapter) => {
-            const open = openDays.includes(chapter.day);
-            const win = windowFor(chapter);
-            const visible = chapter.turns.slice(win.start, win.end);
-            return (
-              <section
-                key={chapter.day}
-                id={`chronicle-chapter-${chapter.day}`}
-                className="scroll-mt-[128px] border-b border-[var(--border)]"
-              >
-                <button
-                  type="button"
-                  aria-expanded={open}
-                  aria-controls={`chronicle-day-${chapter.day}`}
-                  onClick={() =>
-                    setOpenDays((days) =>
-                      open ? days.filter((d) => d !== chapter.day) : [...days, chapter.day],
-                    )
-                  }
-                  className="flex w-full items-baseline justify-between gap-3 py-4 text-left"
-                >
-                  <span className="min-w-0">
-                    <span className="font-serif text-[19px] font-black">第{chapter.day}天</span>
-                    <span className="ml-3 text-xs text-[var(--dim)]">
-                      {chapter.turns.length} 幕 · {chapter.phases.join("、")}
-                      {chapter.locations.length > 0 &&
-                        ` · ${chapter.locations.slice(0, 2).join("、")}${chapter.locations.length > 2 ? "…" : ""}`}
-                    </span>
-                    {chapter.day === latestDay && (
-                      <span className="ml-2.5 text-xs font-bold text-[var(--accent)]">当前</span>
-                    )}
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className={`shrink-0 text-lg leading-none text-[var(--dim)] transition-transform duration-300 ${
-                      open ? "rotate-90" : ""
-                    }`}
-                  >
-                    ›
-                  </span>
-                </button>
-
-                {open && (
-                  <div id={`chronicle-day-${chapter.day}`} className="pb-5">
-                    {win.start > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const container = scrollRef.current;
-                          if (container) {
-                            prependAdjustRef.current = {
-                              height: container.scrollHeight,
-                              top: container.scrollTop,
-                            };
-                          }
-                          setWindows((w) => ({
-                            ...w,
-                            [chapter.day]: {
-                              start: Math.max(0, win.start - CHUNK),
-                              end: win.end,
-                            },
-                          }));
-                        }}
-                        className="mb-2 w-full rounded-full border border-dashed border-[var(--border)] py-2 text-[13px] text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text)]"
-                      >
-                        更早的 {win.start} 幕
-                      </button>
-                    )}
-                    <ol>
-                      {visible.map((turn, vi) => {
-                        const sceneOpen = openScenes.includes(turn.id);
-                        const globalIndex = indexById.get(turn.id) ?? 0;
-                        const prevPhase = visible[vi - 1]?.phase;
-                        const showPhase = vi === 0 || prevPhase !== turn.phase;
-                        return (
-                          <li key={turn.id}>
-                            {showPhase && (
-                              <p className="pb-1 pt-4 text-[11px] tracking-[0.35em] text-[var(--accent)]">
-                                {turn.phase}
-                              </p>
-                            )}
-                            <article
-                              id={`chronicle-scene-${turn.id}`}
-                              className={`scroll-mt-[128px] rounded-[var(--radius)] px-3 py-1 -mx-3 ${
-                                highlightId === turn.id
-                                  ? "bg-[var(--surface)] ring-1 ring-[var(--accent)]/60"
-                                  : ""
-                              }`}
-                            >
-                              <button
-                                type="button"
-                                aria-expanded={sceneOpen}
-                                aria-controls={`chronicle-scene-body-${turn.id}`}
-                                onClick={() =>
-                                  setOpenScenes((ids) =>
-                                    sceneOpen
-                                      ? ids.filter((id) => id !== turn.id)
-                                      : [...ids, turn.id],
-                                  )
-                                }
-                                className="flex w-full items-baseline justify-between gap-3 py-2.5 text-left"
-                              >
-                                <span className="min-w-0">
-                                  <span className="flex flex-wrap items-baseline gap-x-2.5">
-                                    <span className="font-serif text-[16px] font-bold">
-                                      《{turn.sceneTitle}》
-                                    </span>
-                                    <span className="text-xs text-[var(--dim)]">
-                                      第{globalIndex + 1}幕 · {turn.phase} · {turn.location}
-                                    </span>
-                                    {turn.id === latestTurn?.id && (
-                                      <span className="text-xs font-bold text-[var(--accent)]">
-                                        当前进度
-                                      </span>
-                                    )}
-                                  </span>
-                                  {!sceneOpen && (
-                                    <span className="mt-0.5 block font-serif text-sm leading-relaxed text-[var(--dim)]">
-                                      {firstSentence(turn.narrative)}
-                                    </span>
-                                  )}
-                                </span>
-                                <span
-                                  aria-hidden="true"
-                                  className={`shrink-0 text-lg leading-none text-[var(--dim)] transition-transform duration-300 ${
-                                    sceneOpen ? "rotate-90" : ""
-                                  }`}
-                                >
-                                  ›
-                                </span>
-                              </button>
-
-                              {sceneOpen && (
-                                <div
-                                  id={`chronicle-scene-body-${turn.id}`}
-                                  className="fade-up max-w-prose pb-5 pt-1"
-                                >
-                                  {turn.playerAction && (
-                                    <p className="mb-4 text-right font-serif text-[15px] italic leading-relaxed text-[var(--dim)]">
-                                      — {turn.playerAction}
-                                    </p>
-                                  )}
-                                  {turn.narrative.split(/\n\s*\n/).map((para, pi) => (
-                                    <p
-                                      key={pi}
-                                      className="mb-4 font-serif text-[16px] leading-[1.95]"
-                                    >
-                                      {para.trim()}
-                                    </p>
-                                  ))}
-                                  <div className="mt-5 flex items-center justify-between border-t border-[var(--border)] pt-3 text-sm">
-                                    {globalIndex > 0 ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          const prev = turns[globalIndex - 1];
-                                          if (prev) {
-                                            setOpenScenes((ids) =>
-                                              ids.filter((id) => id !== turn.id),
-                                            );
-                                            jumpToScene(prev, true);
-                                          }
-                                        }}
-                                        className="py-1 text-[var(--dim)] transition-colors hover:text-[var(--accent)]"
-                                      >
-                                        ← 上一幕
-                                      </button>
-                                    ) : (
-                                      <span />
-                                    )}
-                                    {onFork && (turn as { hasSnapshot?: boolean }).hasSnapshot && globalIndex < turns.length - 1 ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => onFork(turn)}
-                                        className="rounded-full border border-[var(--accent)] px-4 py-1.5 font-bold text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--on-accent)]"
-                                      >
-                                        从这里分叉
-                                      </button>
-                                    ) : (
-                                      <span />
-                                    )}
-                                    {globalIndex < turns.length - 1 ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          const next = turns[globalIndex + 1];
-                                          if (next) {
-                                            setOpenScenes((ids) =>
-                                              ids.filter((id) => id !== turn.id),
-                                            );
-                                            jumpToScene(next, true);
-                                          }
-                                        }}
-                                        className="py-1 text-[var(--dim)] transition-colors hover:text-[var(--accent)]"
-                                      >
-                                        下一幕 →
-                                      </button>
-                                    ) : (
-                                      <span className="py-1 text-[var(--dim)]">故事停在这里</span>
-                                    )}
-                                  </div>
-                                </div>
-                              )}
-                            </article>
-                          </li>
-                        );
-                      })}
-                    </ol>
-                    {win.end < chapter.turns.length && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setWindows((w) => ({
-                            ...w,
-                            [chapter.day]: {
-                              start: win.start,
-                              end: Math.min(chapter.turns.length, win.end + CHUNK),
-                            },
-                          }))
-                        }
-                        className="mt-2 w-full rounded-full border border-dashed border-[var(--border)] py-2 text-[13px] text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text)]"
-                      >
-                        之后的 {chapter.turns.length - win.end} 幕
-                      </button>
-                    )}
-                  </div>
-                )}
-              </section>
-            );
-          })}
-        </>
+      {fullscreen && (
+        <FullscreenImage
+          language={language}
+          src={fullscreen.src}
+          alt={fullscreen.alt}
+          onClose={() => setFullscreen(null)}
+        />
       )}
     </div>
   );

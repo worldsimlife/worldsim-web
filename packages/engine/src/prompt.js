@@ -3,7 +3,9 @@ import { SETTLEMENT_SCHEMA } from './schema.js';
 import { playerDilemmaAllowed } from './settlement.js';
 import { aliasesOf, locationMatches, roundInt } from './util.js';
 import { memoryVisibleTo, scheduleLine, tierCapLine, visibleArchive } from './tier.js';
+import { residueLines, residueTaskLines } from './residue.js';
 import { ledgerOf, wornOf, carriedOf } from './items.js';
+import { languageOf, outputLanguageDirective } from './language.js';
 
 /** The 循环注册 section of an engine archive — the only engine-archive
  *  excerpt fed, and only for focal characters (registration + reset rules
@@ -72,6 +74,9 @@ export function buildPrompt(state, seed, playerAction) {
       ? [
           '- 现在是接待阶段，而接待本身就是剧情：接待者以自己的方式迎接玩家，探看他的欲望——欲望是多条可演化的线索，在交谈中逐渐显形，而不是一句问答定下目标。帽子、服饰、武器之类的选择是戏剧性的自我呈现；当接待自然走到尽头，登车或等价的转场把玩家送进正式旅程，用 phaseTransition 标记。',
         ]
+      : []),
+    ...(outputLanguageDirective(languageOf(seed))
+      ? ['', outputLanguageDirective(languageOf(seed))]
       : []),
     '',
     '输出 JSON Schema：',
@@ -200,6 +205,16 @@ export function buildPrompt(state, seed, playerAction) {
     for (const m of recentMemories) lines.push(`- 第${m.turn}幕：${m.text}`);
   }
 
+  // Past days reach looping characters as residue, tier-gated:
+  // scripted traces, drift fragments, awakened the fragment timeline
+  // alongside the full raw memories above.
+  for (const name of focal) {
+    const rl = residueLines(state, name);
+    if (rl.length) lines.push('', ...rl);
+  }
+  const residueTasks = residueTaskLines(state);
+  if (residueTasks.length) lines.push('', ...residueTasks);
+
   // Close-up chat echo. Everything said since the last player action
   // (messages stamped with the current turn) is carried in full, for
   // whoever it was with — those words were just spoken face to face
@@ -219,9 +234,14 @@ export function buildPrompt(state, seed, playerAction) {
     const fresh = messages.filter((m) => (m.turn ?? -1) === (state.turn ?? 0));
     // Focal characters keep at least the last four lines as an anchor;
     // fresh lines are the newest, so slice(-4) already contains them.
+    // Scripted/drift anchors stop at today — past days are residue.
+    const tier = state.characters?.[name]?.tier;
+    const anchorPool = tier && tier !== '觉醒' && tier !== '变质'
+      ? messages.filter((m) => m.day == null || m.day === state.day)
+      : messages;
     const picked = fresh.length >= 4 || !focal.has(name)
       ? fresh
-      : messages.slice(-4);
+      : anchorPool.slice(-4);
     if (!picked.length) continue;
     const rendered = [];
     let budget = 24_000;

@@ -85,12 +85,13 @@ export function scheduleLine(engineArchive, timeOfDay) {
   return `此刻作息：${row.place}——${row.act}（这是他/她今天的岗位，离岗需要有把他/她拉走的实事，之后仍会回到岗位）`;
 }
 
-/** Whether a memory may be fed to a character of this tier today.
- *  Scripted hosts wake to a normal day: only today's memories are
- *  theirs. Drift keeps fragments. Awakened and non-looping keep all.
- *  Memories without a day stamp predate the stamp and count as past. */
+/** Whether a raw memory may be fed to a character of this tier today.
+ *  Scripted and drift hosts wake to a normal day: only today's raw
+ *  memories are theirs — past days reach them as residue fragments /
+ *  traces (see residue.js), never as raw fact. Awakened and
+ *  non-looping keep all. Memories without a day stamp predate the
+ *  stamp and count as past. */
 export function memoryVisibleTo(memory, tier, today) {
   if (!tier || AWAKE.has(tier)) return true;
-  if (memory?.day === today) return true;
-  return tier === '漂移';
+  return memory?.day === today;
 }

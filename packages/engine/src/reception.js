@@ -5,6 +5,7 @@
 // the draft it returns is what startJourney later turns into state.
 
 import { roundInt } from './util.js';
+import { languageOf, outputLanguageDirective } from './language.js';
 
 export const RECEPTION_SCHEMA = {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
@@ -105,6 +106,9 @@ export function buildReceptionPrompt(seed, input) {
       ? '- 成人之间的欲望与亲密是这个世界主题的一部分，以文学化的感官、心理与关系张力真实呈现；欲望线索从玩家的选择、目光与自述里读，不由她盘问出来。'
       : '- 成人之间的欲望与亲密是这个世界主题的一部分，以文学化的感官、心理与关系张力真实呈现。开场问的「带到多远、不想被带去的地方」是双关：表面是行程，底下是欲望的边界与底线；客人的回答按这层意思读，记入欲望线索。',
     '- draft 记录已经在对话中真正定下的东西：名字、帽子、身份、装扮、随身与欲望线索；没定下的保持原样，不替玩家决定。readyToBoard 只在接待自然走到转场门口时为 true。',
+    ...(outputLanguageDirective(languageOf(seed))
+      ? ['', outputLanguageDirective(languageOf(seed))]
+      : []),
     '',
     '输出 JSON Schema：',
     JSON.stringify(RECEPTION_SCHEMA),

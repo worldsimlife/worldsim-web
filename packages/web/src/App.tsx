@@ -9,12 +9,11 @@ import {
   type PackUi,
 } from "./pack-ui";
 import { packAssetUrl } from "./pack-assets";
-import {
-  DOUBLE_TAP_SCALE, IDENTITY_VIEW, clampView, pinchView, zoomAt, type ZoomView,
-} from "./zoom";
+import { FullscreenImage } from "./FullscreenImage";
 import { ReceptionView } from "./Reception";
 import { Chronicle } from "./Chronicle";
 import { ChatView } from "./Chat";
+import { stringsFor } from "./i18n";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -126,7 +125,7 @@ export function App() {
   // Pack UI config （门槛文案/字标/场景主题/素材映射）随 getHome 下发，
   // 界面骨架只读配置；配置到达前不渲染门槛，避免闪现中性默认。
   const home = useQuery({ queryKey: ["home"], queryFn: () => api.getHome({}) });
-  const ui = mergePackUi(home.data?.packUi);
+  const ui = mergePackUi(home.data?.packUi, home.data?.language);
   const packId = home.data?.packId ?? "";
 
   if (home.isPending) {
@@ -163,6 +162,7 @@ export function App() {
    旅程与存档在门槛之下，需要时往下走。 */
 
 function HomeView({ ui, packId, onStart, onPlay }: { ui: PackUi; packId: string; onStart: () => void; onPlay: (id: string) => void }) {
+  const s = stringsFor(ui.language);
   const th = ui.threshold;
   const heroUrl = packAssetUrl(packId, th.heroAsset);
   const queryClient = useQueryClient();
@@ -178,7 +178,7 @@ function HomeView({ ui, packId, onStart, onPlay }: { ui: PackUi; packId: string;
       void queryClient.invalidateQueries({ queryKey: ["home"] });
       onPlay(detail.journey.id);
     },
-    onError: (e) => setNotice(e instanceof Error ? e.message : "读档失败，请重试。"),
+    onError: (e) => setNotice(e instanceof Error ? e.message : s.loadSaveFailed),
   });
 
   const deleteSave = useMutation({
@@ -187,7 +187,7 @@ function HomeView({ ui, packId, onStart, onPlay }: { ui: PackUi; packId: string;
       setConfirmDeleteSave(null);
       void queryClient.invalidateQueries({ queryKey: ["home"] });
     },
-    onError: (e) => setNotice(e instanceof Error ? e.message : "删除失败，请重试。"),
+    onError: (e) => setNotice(e instanceof Error ? e.message : s.deleteFailed),
   });
 
   const journeys = home.data?.journeys ?? [];
@@ -316,13 +316,13 @@ function HomeView({ ui, packId, onStart, onPlay }: { ui: PackUi; packId: string;
 
             {home.error && (
               <p role="status" className="mt-5 text-sm text-[var(--blood)]">
-                您的档案暂时调取不到。
+                {s.profileUnavailable}
                 <button
                   type="button"
                   onClick={() => void home.refetch()}
                   className="ml-2 underline underline-offset-4"
                 >
-                  重试
+                  {s.retry}
                 </button>
               </p>
             )}
@@ -331,7 +331,7 @@ function HomeView({ ui, packId, onStart, onPlay }: { ui: PackUi; packId: string;
           {hasArchive && (
             <button
               type="button"
-              aria-label="查看旅程"
+              aria-label={s.viewJourneys}
               onClick={() => archiveRef.current?.scrollIntoView({ behavior: "smooth" })}
               className="absolute bottom-5 right-5 flex h-10 w-10 items-center justify-center rounded-full border border-[var(--th-line)]/40 text-[var(--th-muted)] transition-colors hover:border-[var(--th-line)] sm:right-8"
             >
@@ -351,7 +351,7 @@ function HomeView({ ui, packId, onStart, onPlay }: { ui: PackUi; packId: string;
 
         {journeys.length > 0 && (
           <div className="pt-14">
-            <h2 className="text-xs tracking-[0.4em] text-[var(--dim)]">未完的旅程</h2>
+            <h2 className="text-xs tracking-[0.4em] text-[var(--dim)]">{s.unfinishedJourneys}</h2>
             <div className="mt-2 divide-y divide-[var(--border)]">
               {journeys.map((j) => (
                 <button
@@ -370,7 +370,7 @@ function HomeView({ ui, packId, onStart, onPlay }: { ui: PackUi; packId: string;
                     <span className="shrink-0 text-xs text-[var(--dim)]">{formatTime(j.updatedAt)}</span>
                   </div>
                   <p className="mt-1 text-sm text-[var(--dim)]">
-                    第{j.day}天 · {j.phase} · {j.location}《{j.sceneTitle}》
+                    {s.dayPhaseLocationTitle(j.day, s.phase(j.phase), j.location, j.sceneTitle)}
                   </p>
                 </button>
               ))}
@@ -401,6 +401,7 @@ function HomeView({ ui, packId, onStart, onPlay }: { ui: PackUi; packId: string;
 }
 
 function SaveRow({
+  language,
   save,
   loading,
   confirming,
@@ -409,6 +410,7 @@ function SaveRow({
   onCancelDelete,
   onConfirmDelete,
 }: {
+  language?: string;
   save: Save;
   loading: boolean;
   confirming: boolean;
@@ -417,6 +419,7 @@ function SaveRow({
   onCancelDelete: () => void;
   onConfirmDelete: () => void;
 }) {
+  const s = stringsFor(language);
   return (
     <div className="py-5">
       <div className="flex items-baseline justify-between gap-3">
@@ -426,20 +429,20 @@ function SaveRow({
       <p className="mt-1 text-sm text-[var(--dim)]">{save.summary}</p>
       {confirming ? (
         <div className="mt-3 flex items-center gap-4">
-          <span className="text-sm text-[var(--blood)]">确定删除这个存档？</span>
+          <span className="text-sm text-[var(--blood)]">{s.confirmDeleteSave}</span>
           <button
             type="button"
             onClick={onConfirmDelete}
             className="text-sm font-bold text-[var(--blood)] underline underline-offset-4"
           >
-            删除
+            {s.delete}
           </button>
           <button
             type="button"
             onClick={onCancelDelete}
             className="text-sm text-[var(--dim)] underline underline-offset-4"
           >
-            取消
+            {s.cancel}
           </button>
         </div>
       ) : (
@@ -450,15 +453,15 @@ function SaveRow({
             disabled={loading}
             className="font-serif text-sm font-bold text-[var(--accent)] underline-offset-4 hover:underline disabled:opacity-50"
           >
-            载入
+            {s.load}
           </button>
           <button
             type="button"
             onClick={onAskDelete}
-            aria-label={`删除存档 ${save.name}`}
+            aria-label={s.deleteSaveNamed(save.name)}
             className="text-sm text-[var(--dim)] underline-offset-4 hover:underline"
           >
-            删除
+            {s.delete}
           </button>
         </div>
       )}
@@ -475,233 +478,23 @@ type WorldTab = "relationships" | "conflicts" | "chronicle" | "album" | "saves" 
    地点→素材映射、14 套场景主题、规则顺序都在 pack 的 theme.json ui 里，
    骨架只按规则解析。主题只换 CSS 变量，切换时颜色渐变。 */
 
-/** 全屏看原图：完整不裁切，不叠加其他元素（重新生成/删除仍在原位置）。
- *  自由缩放：双指捏合缩放、缩放后拖动平移、双击在 1x/2x 间切换、
- *  桌面滚轮缩放（几何见 zoom.ts，剧照与相册共用）。
- *  交互不冲突：未缩放时点任意处退出（等一个双击窗，× 立即退出）；
- *  缩放状态下拖动平移、点击不退出（× 仍可退出）；缩回 1x 恢复点击退出。 */
-function FullscreenImage({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
-  const [view, setView] = useState<ZoomView>(IDENTITY_VIEW);
-  const [animating, setAnimating] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const imgRef = useRef<HTMLImageElement>(null);
-  const viewRef = useRef(view);
-  viewRef.current = view;
-  const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const gesture = useRef<{
-    startView: ZoomView;
-    startMid: { x: number; y: number };
-    startDist: number;
-    last: { x: number; y: number };
-    downTime: number;
-    downPos: { x: number; y: number };
-    moved: number;
-    pinched: boolean;
-  } | null>(null);
-  const lastTap = useRef<{ time: number; x: number; y: number } | null>(null);
-  const closeTimer = useRef<number | null>(null);
-
-  const cancelPendingClose = () => {
-    if (closeTimer.current !== null) {
-      window.clearTimeout(closeTimer.current);
-      closeTimer.current = null;
-    }
-  };
-  const sizes = () => ({
-    image: {
-      width: imgRef.current?.offsetWidth ?? 0,
-      height: imgRef.current?.offsetHeight ?? 0,
-    },
-    container: {
-      width: containerRef.current?.clientWidth ?? 0,
-      height: containerRef.current?.clientHeight ?? 0,
-    },
-  });
-  const localPoint = (e: { clientX: number; clientY: number }) => {
-    const r = containerRef.current?.getBoundingClientRect();
-    return { x: e.clientX - (r?.left ?? 0), y: e.clientY - (r?.top ?? 0) };
-  };
-  const twoPointers = () => {
-    const [a, b] = [...pointers.current.values()];
-    return {
-      mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
-      dist: Math.hypot(a.x - b.x, a.y - b.y),
-    };
-  };
-
-  // 滚轮缩放要 preventDefault 拦页面滚动，React 合成事件是 passive 的，
-  // 必须原生挂载。Esc 退出同理挂 window。
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      cancelPendingClose();
-      setAnimating(false);
-      const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-      const { image, container } = sizes();
-      const r = el.getBoundingClientRect();
-      const point = { x: e.clientX - r.left, y: e.clientY - r.top };
-      setView((v) => zoomAt(v, point, v.scale * Math.exp(-delta * 0.0015), image, container));
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    window.addEventListener("keydown", onKey);
-    return () => {
-      el.removeEventListener("wheel", onWheel);
-      window.removeEventListener("keydown", onKey);
-      cancelPendingClose();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onClose]);
-
-  const handleTap = (point: { x: number; y: number }) => {
-    const now = performance.now();
-    const prev = lastTap.current;
-    if (prev && now - prev.time < 320 && Math.hypot(point.x - prev.x, point.y - prev.y) < 48) {
-      lastTap.current = null;
-      cancelPendingClose();
-      setAnimating(true);
-      const { image, container } = sizes();
-      setView((v) => (v.scale > 1
-        ? IDENTITY_VIEW
-        : zoomAt(v, point, DOUBLE_TAP_SCALE, image, container)));
-      return;
-    }
-    lastTap.current = { time: now, ...point };
-    if (viewRef.current.scale <= 1) {
-      // 等双击窗再退出：窗内第二下是双击放大，不是退出。
-      cancelPendingClose();
-      closeTimer.current = window.setTimeout(onClose, 300);
-    }
-    // 缩放状态下单击不退出。
-  };
-
-  const onPointerDown = (e: React.PointerEvent) => {
-    cancelPendingClose();
-    setAnimating(false);
-    try {
-      containerRef.current?.setPointerCapture(e.pointerId);
-    } catch { /* 指针已释放时忽略 */ }
-    const point = localPoint(e);
-    pointers.current.set(e.pointerId, point);
-    if (pointers.current.size === 1) {
-      gesture.current = {
-        startView: viewRef.current,
-        startMid: point,
-        startDist: 0,
-        last: point,
-        downTime: performance.now(),
-        downPos: point,
-        moved: 0,
-        pinched: false,
-      };
-    } else if (pointers.current.size === 2 && gesture.current) {
-      // 第二指落下：以当前视图重定捏合基线，避免跳变。
-      const { mid, dist } = twoPointers();
-      gesture.current.pinched = true;
-      gesture.current.startView = viewRef.current;
-      gesture.current.startMid = mid;
-      gesture.current.startDist = dist;
-    }
-  };
-
-  const onPointerMove = (e: React.PointerEvent) => {
-    const g = gesture.current;
-    if (!g || !pointers.current.has(e.pointerId)) return;
-    const point = localPoint(e);
-    pointers.current.set(e.pointerId, point);
-    g.moved = Math.max(g.moved, Math.hypot(point.x - g.downPos.x, point.y - g.downPos.y));
-    const { image, container } = sizes();
-    if (pointers.current.size >= 2) {
-      const { mid, dist } = twoPointers();
-      setView(pinchView(g.startView, g.startMid, mid, g.startDist, dist, image, container));
-    } else if (viewRef.current.scale > 1) {
-      const dx = point.x - g.last.x;
-      const dy = point.y - g.last.y;
-      setView((v) => clampView({ ...v, x: v.x + dx, y: v.y + dy }, image, container));
-    }
-    g.last = point;
-  };
-
-  const onPointerEnd = (e: React.PointerEvent) => {
-    const g = gesture.current;
-    pointers.current.delete(e.pointerId);
-    if (!g) return;
-    if (pointers.current.size === 1) {
-      // 捏合松开一指：剩余指重定平移基线，避免跳变；本次手势不算点按。
-      const [remaining] = [...pointers.current.values()];
-      g.startView = viewRef.current;
-      g.last = remaining;
-      g.downPos = remaining;
-      return;
-    }
-    if (pointers.current.size > 0) return;
-    gesture.current = null;
-    const isTap = !g.pinched
-      && performance.now() - g.downTime < 350
-      && g.moved < 12;
-    if (isTap) handleTap(localPoint(e));
-  };
-
-  const zoomed = view.scale > 1;
-  return (
-    <div
-      ref={containerRef}
-      className={`fixed inset-0 z-[70] flex touch-none select-none items-center justify-center overflow-hidden bg-black/95 ${zoomed ? "cursor-grab active:cursor-grabbing" : "cursor-zoom-in"}`}
-      role="dialog"
-      aria-label={alt}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerEnd}
-      onPointerCancel={onPointerEnd}
-      onContextMenu={(e) => e.preventDefault()}
-    >
-      <img
-        ref={imgRef}
-        src={src}
-        alt={alt}
-        draggable={false}
-        onTransitionEnd={() => setAnimating(false)}
-        style={{
-          transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
-          transition: animating ? "transform 220ms ease" : "none",
-        }}
-        className="max-h-full max-w-full object-contain will-change-transform"
-      />
-      <button
-        type="button"
-        aria-label="关闭"
-        onPointerDown={(e) => e.stopPropagation()}
-        onPointerUp={(e) => e.stopPropagation()}
-        onClick={() => {
-          cancelPendingClose();
-          onClose();
-        }}
-        className="absolute right-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/40 text-xl text-[#f5ecdc]/90 backdrop-blur transition-colors hover:bg-black/60"
-      >
-        ×
-      </button>
-    </div>
-  );
-}
-
 /** 单幕叙事：memo 化，输入框打字、新幕追加时已渲染的幕次不重排。 */
 const TurnArticle = memo(function TurnArticle({
+  language,
   turn,
   latest,
   imageAvailable,
   stillBusy,
   onGenerateStill,
 }: {
+  language?: string;
   turn: Turn;
   latest: boolean;
   imageAvailable: boolean;
   stillBusy: boolean;
   onGenerateStill: (turnNo: number, regenerate: boolean) => void;
 }) {
+  const s = stringsFor(language);
   const [stillFullscreen, setStillFullscreen] = useState(false);
   return (
     <article className={`scroll-mt-28 ${latest ? "fade-up" : ""}`} data-turn-idx={turn.idx}>
@@ -711,7 +504,7 @@ const TurnArticle = memo(function TurnArticle({
         </p>
       )}
       <p className="mb-3 text-[11px] tracking-[0.3em] text-[var(--accent)]">
-        第{turn.day}天 · {turn.phase} · {turn.location}
+        {s.dayPhaseLocation(turn.day, s.phase(turn.phase), turn.location)}
       </p>
       {turn.narrative.split(/\n\s*\n/).map((para, pi) => (
         <p key={pi} className="mb-4 font-serif text-[17px] leading-[1.95]">
@@ -726,14 +519,15 @@ const TurnArticle = memo(function TurnArticle({
         <figure className="relative mb-5 mt-1 overflow-hidden rounded-[var(--radius)]">
           <img
             src={turn.still.dataUrl}
-            alt={`${turn.location}《${turn.sceneTitle}》剧照`}
+            alt={s.stillAlt(turn.location, turn.sceneTitle)}
             onClick={() => setStillFullscreen(true)}
             className="aspect-[16/9] w-full cursor-zoom-in object-cover"
           />
           {stillFullscreen && (
             <FullscreenImage
+              language={language}
               src={turn.still.dataUrl}
-              alt={`${turn.location}《${turn.sceneTitle}》剧照`}
+              alt={s.stillAlt(turn.location, turn.sceneTitle)}
               onClose={() => setStillFullscreen(false)}
             />
           )}
@@ -744,7 +538,7 @@ const TurnArticle = memo(function TurnArticle({
               onClick={() => onGenerateStill(turn.idx, true)}
               className="absolute bottom-2.5 right-2.5 rounded-full bg-black/35 px-3 py-1 text-xs text-[#f5ecdc]/90 backdrop-blur transition-colors hover:bg-black/55 disabled:opacity-70"
             >
-              {stillBusy ? <span className="pulse-dot">重新生成中…</span> : "重新生成"}
+              {stillBusy ? <span className="pulse-dot">{s.regenerating}</span> : s.regenerate}
             </button>
           )}
         </figure>
@@ -761,7 +555,7 @@ const TurnArticle = memo(function TurnArticle({
               : "py-2.5"
           }`}
         >
-          {stillBusy ? <span className="pulse-dot">正在为这一幕留剧照…</span> : "为这一幕留一张剧照"}
+          {stillBusy ? <span className="pulse-dot">{s.keepingStill}</span> : s.keepStill}
         </button>
       ) : null}
     </article>
@@ -769,6 +563,7 @@ const TurnArticle = memo(function TurnArticle({
 });
 
 function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; packId: string; journeyId: string; onExit: () => void; onForked: (id: string) => void }) {
+  const s = stringsFor(ui.language);
   const queryClient = useQueryClient();
   const detail = useQuery({
     queryKey: ["journey", journeyId],
@@ -842,20 +637,6 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
       queryClient.setQueryData<Detail>(["journey", journeyId], (old) =>
         old ? { ...data, turns: mergeTurns(old.turns, data.turns) } : data,
       );
-      const chronicle = queryClient.getQueryData<{
-        turns: Turn[];
-        total: number;
-        memories: string[];
-      }>(["chronicle-turns", journeyId]);
-      if (chronicle) {
-        // 新幕并入编年史缓存；记忆条目可能新增，失效后下次打开重取。
-        queryClient.setQueryData(["chronicle-turns", journeyId], {
-          ...chronicle,
-          turns: mergeTurns(chronicle.turns, data.turns),
-          total: data.page.total,
-        });
-        void queryClient.invalidateQueries({ queryKey: ["chronicle-turns", journeyId] });
-      }
       void queryClient.invalidateQueries({ queryKey: ["home"] });
       setActionText("");
       setPending((p) => (p?.turnId === vars.turnId ? null : p));
@@ -868,7 +649,7 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
     onError: (e, vars) => {
       const message = friendlyError(
         e,
-        "世界在你眼前凝固了一瞬，这一幕没能成立。你的行动已经记下，点「再试一次」世界会接着运转，不必重打。",
+        s.sceneFrozenRetry,
       );
       const failed: PendingAdvance = { action: vars.action, turnId: vars.turnId, error: message };
       savePendingAdvance(ui.storagePrefix, journeyId, failed);
@@ -1077,7 +858,7 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
   function submitAction(action: string) {
     const trimmed = action.trim();
     if (!trimmed) {
-      setError("说说你想做什么，或者点一个行动。");
+      setError(s.sayAction);
       return;
     }
     if (pending) return;
@@ -1115,7 +896,7 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
   if (detail.error || !detail.data) {
     return (
       <main className="px-5 py-24 text-center">
-        <p className="font-serif text-sm text-[var(--blood)]">这段旅程找不到了。</p>
+        <p className="font-serif text-sm text-[var(--blood)]">{s.journeyNotFound}</p>
         <button
           type="button"
           onClick={onExit}
@@ -1172,7 +953,7 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
             {ui.backLabel}
           </button>
           <p className="min-w-0 truncate text-center font-serif text-sm text-[var(--dim)]">
-            第{journey.day}天 · {journey.phase} · {journey.location}
+            {s.dayPhaseLocation(journey.day, s.phase(journey.phase), journey.location)}
           </p>
           <span className="relative flex shrink-0 items-center gap-2">
             {presentChatTargets.length > 0 && (
@@ -1196,7 +977,7 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
             {chatMenuOpen && presentChatTargets.length > 1 && (
               <span
                 role="menu"
-                aria-label="和谁聊聊"
+                aria-label={s.chatWithWhom}
                 className="absolute right-0 top-full z-30 mt-2 flex min-w-36 flex-col overflow-hidden rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] py-1 shadow-lg"
               >
                 {presentChatTargets.map((t) => (
@@ -1220,7 +1001,7 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
               onClick={() => setWorldOpen(true)}
               className="rounded-full border border-[var(--border)] px-4 py-1.5 text-sm transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
             >
-              世界
+              {s.world}
             </button>
           </span>
         </div>
@@ -1278,14 +1059,15 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
               className="rounded-full border border-dashed border-[var(--border)] px-5 py-2 text-[13px] text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text)] disabled:opacity-60"
             >
               {loadEarlier.isPending
-                ? "正在翻回更早的幕次…"
-                : `更早的幕次（已历 ${detail.data.page.total} 幕，向上翻或点这里）`}
+                ? s.loadingEarlier
+                : s.earlierScenes(detail.data.page.total)}
             </button>
           </div>
         )}
         {turns.map((turn, i) => (
           <TurnArticle
             key={turn.id}
+            language={ui.language}
             turn={turn}
             latest={i === turns.length - 1}
             imageAvailable={detail.data.imageAvailable}
@@ -1301,7 +1083,7 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
               — {pendingAction}
             </p>
             <p role="status" className="font-serif text-base text-[var(--dim)]">
-              世界正在运转
+              {s.worldTurning}
               <span className="pulse-dot"> · </span>
               <span className="pulse-dot" style={{ animationDelay: "0.2s" }}>· </span>
               <span className="pulse-dot" style={{ animationDelay: "0.4s" }}>·</span>
@@ -1336,7 +1118,7 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
               onClick={retryAdvance}
               className="mt-2 rounded-full border border-[var(--border)] px-4 py-1.5 text-sm text-[var(--text)] disabled:opacity-50"
             >
-              {busy ? "世界正在运转…" : "再试一次"}
+              {busy ? s.worldTurningEllipsis : s.tryAgain}
             </button>
           )}
         </div>
@@ -1347,7 +1129,7 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
         <div className="mx-auto max-w-2xl pb-4">
           <form onSubmit={onSubmit} className="flex gap-2">
             <label htmlFor="free-action" className="sr-only">
-              自由行动
+              {s.freeAction}
             </label>
             <input
               id="free-action"
@@ -1355,7 +1137,7 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
               value={actionText}
               onChange={(e) => setActionText(e.target.value)}
               disabled={busy}
-              placeholder={busy ? "世界正在运转…" : "你想做什么、说什么…"}
+              placeholder={busy ? s.worldTurningEllipsis : s.actionPlaceholder}
               className="min-w-0 flex-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-5 py-3 outline-none transition-colors focus:border-[var(--accent)] disabled:opacity-60"
             />
             <button
@@ -1363,16 +1145,16 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
               disabled={busy}
               className="shrink-0 rounded-full bg-[var(--accent)] px-6 py-3 font-serif font-bold text-[var(--on-accent)] transition-opacity hover:opacity-90 disabled:opacity-50"
             >
-              行动
+              {s.act}
             </button>
           </form>
           <button
             type="button"
-            onClick={() => submitAction("先不介入，观察他们各自如何决定")}
+            onClick={() => submitAction(s.observeAction)}
             disabled={busy}
             className="mt-2 w-full py-1.5 text-center font-serif text-sm text-[var(--dim)] transition-colors hover:text-[var(--text)] disabled:opacity-50"
           >
-            先不介入，让他们自己往下走 →
+            {s.observeLabel}
           </button>
         </div>
       </div>
@@ -1412,12 +1194,12 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
 
 /* ================= 世界抽屉 ================= */
 
-const WORLD_TABS: [WorldTab, string][] = [
-  ["relationships", "关系"],
-  ["conflicts", "冲突"],
-  ["chronicle", "编年史"],
-  ["album", "相册"],
-  ["journey", "旅程"],
+const WORLD_TABS: WorldTab[] = [
+  "relationships",
+  "conflicts",
+  "chronicle",
+  "album",
+  "journey",
 ];
 
 function WorldDrawer({
@@ -1439,20 +1221,22 @@ function WorldDrawer({
   onChat: (name: string) => void;
   onForked: (id: string) => void;
 }) {
+  const s = stringsFor(ui.language);
+  const tabLabels: Record<WorldTab, string> = {
+    relationships: s.tabRelationships,
+    conflicts: s.tabConflicts,
+    chronicle: s.tabChronicle,
+    album: s.tabAlbum,
+    saves: s.save,
+    journey: s.tabJourney,
+  };
   const queryClient = useQueryClient();
   const { state } = detail;
   const [tab, setTab] = useState<WorldTab>("relationships");
-  // 编年史全文按需取：打开标签时才下发全部幕次，主舞台只持最近一窗。
-  const chronicleQuery = useQuery({
-    queryKey: ["chronicle-turns", journey.id],
-    queryFn: () => api.getChronicleTurns({ journeyId: journey.id }),
-    enabled: tab === "chronicle",
-  });
-  const chronicleTurns = chronicleQuery.data?.turns ?? detail.turns;
-  const chronicleMemories = chronicleQuery.data?.memories ?? state.memories;
-  const chronicleLoading = tab === "chronicle" && chronicleQuery.isPending;
+  // 编年史向后台分页取数（打开只取最新一批，滚动才取相邻批）；
+  // 主舞台已加载的最近一窗作种子幕次，打开即有内容。
   const [saveName, setSaveName] = useState(
-    `第${journey.day}天 · ${journey.location}《${journey.sceneTitle}》`,
+    s.dayLocationTitle(journey.day, journey.location, journey.sceneTitle),
   );
   const [notice, setNotice] = useState("");
   const [confirmFork, setConfirmFork] = useState<number | null>(null);
@@ -1463,7 +1247,7 @@ function WorldDrawer({
       onClose();
       onForked((data as { journey: { id: string } }).journey.id);
     },
-    onError: (e) => setNotice(e instanceof Error ? e.message : "分叉失败，请重试。"),
+    onError: (e) => setNotice(e instanceof Error ? e.message : s.forkFailed),
   });
   const [confirmReset, setConfirmReset] = useState(false);
   // 关系/冲突列表保持克制，点开哪项看哪项的具体内容。
@@ -1495,10 +1279,10 @@ function WorldDrawer({
   const saveGame = useMutation({
     mutationFn: () => api.saveGame({ journeyId: journey.id, name: saveName.trim() }),
     onSuccess: (data) => {
-      setNotice(`已存档「${data.save.name}」。`);
+      setNotice(s.savedAs(data.save.name));
       void queryClient.invalidateQueries({ queryKey: ["home"] });
     },
-    onError: (e) => setNotice(e instanceof Error ? e.message : "存档失败，请重试。"),
+    onError: (e) => setNotice(e instanceof Error ? e.message : s.saveFailed),
   });
 
   const deleteJourney = useMutation({
@@ -1508,30 +1292,30 @@ function WorldDrawer({
       onClose();
       onExit();
     },
-    onError: (e) => setNotice(e instanceof Error ? e.message : "删除失败，请重试。"),
+    onError: (e) => setNotice(e instanceof Error ? e.message : s.deleteFailed),
   });
 
   return (
     <div
       className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 sm:items-center"
       role="dialog"
-      aria-label="世界状态"
+      aria-label={s.worldState}
     >
       <div className="flex h-[92svh] w-full max-w-2xl flex-col rounded-t-3xl border border-[var(--border)] bg-[var(--bg)] px-5 sm:h-[88svh] sm:rounded-3xl sm:px-7">
         <div className="shrink-0 pt-5">
           <div className="flex items-center justify-between">
-            <h2 className="font-serif text-xl font-black">世界</h2>
+            <h2 className="font-serif text-xl font-black">{s.world}</h2>
             <button
               type="button"
               onClick={onClose}
-              aria-label="关闭世界状态"
+              aria-label={s.closeWorldState}
               className="rounded-full border border-[var(--border)] px-3.5 py-1.5 text-sm text-[var(--dim)]"
             >
-              关闭
+              {s.close}
             </button>
           </div>
-          <div className="mt-4 flex gap-5 border-b border-[var(--border)]" role="tablist" aria-label="世界状态分类">
-            {WORLD_TABS.map(([key, label]) => (
+          <div className="mt-4 flex gap-5 border-b border-[var(--border)]" role="tablist" aria-label={s.worldStateTabs}>
+            {WORLD_TABS.map((key) => (
               <button
                 key={key}
                 type="button"
@@ -1544,7 +1328,7 @@ function WorldDrawer({
                     : "border-transparent text-[var(--dim)] hover:text-[var(--text)]"
                 }`}
               >
-                {label}
+                {tabLabels[key]}
               </button>
             ))}
           </div>
@@ -1558,31 +1342,31 @@ function WorldDrawer({
 
         {confirmFork !== null && (
           <div className="mt-4 flex shrink-0 flex-wrap items-center gap-3 rounded-[var(--radius)] border border-[var(--border)] px-4 py-3">
-            <p className="font-serif text-sm">从第{confirmFork + 1}幕分叉出一条新旅程？原旅程保留不动。</p>
+            <p className="font-serif text-sm">{s.forkConfirm(confirmFork + 1)}</p>
             <button
               type="button"
               disabled={fork.isPending}
               onClick={() => fork.mutate(confirmFork)}
               className="rounded-full bg-[var(--accent)] px-4 py-1.5 text-sm text-white disabled:opacity-50"
             >
-              {fork.isPending ? "分叉中…" : "分叉"}
+              {fork.isPending ? s.forking : s.fork}
             </button>
             <button
               type="button"
               onClick={() => setConfirmFork(null)}
               className="py-1.5 text-sm text-[var(--dim)]"
             >
-              算了
+              {s.neverMind}
             </button>
           </div>
         )}
 
-        <div ref={drawerScrollRef} className="min-h-0 flex-1 overflow-y-auto pb-safe">
+        <div ref={drawerScrollRef} className="min-h-0 flex-1 overflow-x-clip overflow-y-auto">
         {tab === "relationships" && (
           <div className="divide-y divide-[var(--border)] pb-8">
             {state.relationships.length === 0 && (
               <p className="py-8 text-center font-serif text-sm text-[var(--dim)]">
-                你还没有真正遇见谁。
+                {s.metNoOne}
               </p>
             )}
             {state.relationships.map((r) => {
@@ -1601,12 +1385,12 @@ function WorldDrawer({
                       <span className="font-serif text-[17px] font-bold">{r.name}</span>
                       <span className="text-xs text-[var(--dim)]">{r.role}</span>
                       {r.present && (
-                        <span className="text-xs text-[var(--accent)]">在你身边</span>
+                        <span className="text-xs text-[var(--accent)]">{s.besideYou}</span>
                       )}
                     </span>
                     <span className="flex shrink-0 items-baseline gap-2">
                       <span className="text-xs text-[var(--dim)]">
-                        {r.attitude} · 好感 {r.affinity}
+                        {s.attitudeAffinity(r.attitude, r.affinity)}
                       </span>
                       <span
                         aria-hidden="true"
@@ -1626,14 +1410,14 @@ function WorldDrawer({
                       <div>
                         <p className="flex items-baseline justify-between gap-3">
                           <span>
-                            对你的好感{" "}
+                            {s.affinityForYou}{" "}
                             <span className="font-serif text-lg font-bold">{r.affinity}</span>
                           </span>
                           <span className="text-sm text-[var(--dim)]">{r.attitude}</span>
                         </p>
                         <div
                           role="meter"
-                          aria-label={`${r.name}对你的好感`}
+                          aria-label={s.affinityAria(r.name)}
                           aria-valuemin={-100}
                           aria-valuemax={100}
                           aria-valuenow={r.affinity}
@@ -1648,24 +1432,23 @@ function WorldDrawer({
                         </div>
                         {r.autonomy && (
                           <p className="mt-2 text-sm text-[var(--dim)]">
-                            {r.autonomy.tier} · 偏离 {r.autonomy.deviation}
+                            {s.autonomyLine(s.tier(r.autonomy.tier), r.autonomy.deviation)}
                             {r.autonomy.pressure
-                              ? ` · 压力${r.autonomy.pressure}`
+                              ? s.pressureSuffix(s.pressure(r.autonomy.pressure))
                               : ""}
                             {r.autonomy.defense
-                              ? ` · 防御${r.autonomy.defense}`
+                              ? s.defenseSuffix(s.defense(r.autonomy.defense))
                               : ""}
                           </p>
                         )}
                       </div>
                       {r.present ? (
                         <p className="text-[var(--dim)]">
-                          此刻就在你身边——{journey.location}，第{journey.day}天{journey.phase}。
+                          {s.besideYouNow(journey.location, journey.day, s.phase(journey.phase))}
                         </p>
                       ) : r.lastEncounter ? (
                         <p className="text-[var(--dim)]">
-                          上一次与{short}同场，是第{r.lastEncounter.day}天
-                          {r.lastEncounter.phase}，《{r.lastEncounter.sceneTitle}》那一幕。
+                          {s.lastTogether(short, r.lastEncounter.day, s.phase(r.lastEncounter.phase), r.lastEncounter.sceneTitle)}
                         </p>
                       ) : null}
                       {r.chat && (
@@ -1682,13 +1465,13 @@ function WorldDrawer({
                       )}
                       {(r.outfit || r.items.length > 0) && (
                         <p className="font-serif text-[var(--text)]/85">
-                          {r.present ? "此刻" : "你上次看见时"}
-                          {r.outfit ? `穿着${r.outfit}` : ""}
-                          {r.outfit && r.items.length > 0 ? "，" : ""}
+                          {r.present ? s.nowLabel : s.lastSeenLabel}
+                          {r.outfit ? s.wearing(r.outfit) : ""}
+                          {r.outfit && r.items.length > 0 ? s.listComma : ""}
                           {r.items.length > 0
-                            ? `随身带着${r.items.join("、")}`
+                            ? s.carrying(s.joinList(r.items))
                             : ""}
-                          。
+                          {s.sentenceEnd}
                         </p>
                       )}
                       {r.note && <p>{r.note}</p>}
@@ -1705,7 +1488,7 @@ function WorldDrawer({
                       {r.unfinished.length > 0 && (
                         <div className="pt-2">
                           <p className="text-xs tracking-wide text-[var(--dim)]">
-                            未了的事
+                            {s.outstanding}
                           </p>
                           <ul className="mt-2 space-y-2">
                             {r.unfinished.map((m, i) => (
@@ -1722,7 +1505,7 @@ function WorldDrawer({
                       {r.memories.length > 0 && (
                         <div className="pt-2">
                           <p className="text-xs tracking-wide text-[var(--dim)]">
-                            一起经历的
+                            {s.sharedPast}
                           </p>
                           <ul className="mt-2 space-y-2">
                             {r.memories.map((m, i) => (
@@ -1747,7 +1530,7 @@ function WorldDrawer({
                         r.unfinished.length === 0 &&
                         r.memories.length === 0 && (
                           <p className="text-[var(--dim)]">
-                            你们之间还没有留下单独的记录。
+                            {s.noSharedRecord}
                           </p>
                         )}
                     </div>
@@ -1797,13 +1580,12 @@ function WorldDrawer({
                           <p className="font-serif">{c.gist}</p>
                           {c.involved.length > 0 && (
                             <p className="text-[var(--dim)]">
-                              这条线牵着{c.involved.join("、")}。
+                              {s.threadInvolves(s.joinList(c.involved))}
                             </p>
                           )}
                           {c.recent && (
                             <p className="text-[var(--dim)]">
-                              最近一次浮到你面前，是第{c.recent.day}天{c.recent.phase}，《
-                              {c.recent.sceneTitle}》那一幕。
+                              {s.threadRecent(c.recent.day, s.phase(c.recent.phase), c.recent.sceneTitle)}
                             </p>
                           )}
                           {c.recentMemory && (
@@ -1817,7 +1599,7 @@ function WorldDrawer({
                         </>
                       ) : (
                         <p className="font-serif text-[var(--dim)]">
-                          这条线你还没有真正碰到。镇上的人偶尔提起，却还没走到你面前——等你遇见牵涉其中的人，它的样子会清楚起来。
+                          {s.threadUntouched}
                         </p>
                       )}
                     </div>
@@ -1828,48 +1610,31 @@ function WorldDrawer({
           </div>
         )}
 
-        {/* 编年史常驻挂载：切走再回来，展开的章节、搜索与阅读位置都在。 */}
-        <div className={tab === "chronicle" ? "" : "hidden"}>
-          {chronicleLoading ? (
-            <p role="status" className="py-10 text-center font-serif text-sm text-[var(--dim)]">
-              正在翻开编年史（共 {detail.page.total} 幕）…
-            </p>
-          ) : chronicleQuery.isError && !chronicleQuery.data ? (
-            <div role="status" className="py-10 text-center">
-              <p className="font-serif text-sm text-[var(--blood)]">
-                编年史全文一时翻不开——更早的幕次都还在，只是没能取到。
-              </p>
-              <button
-                type="button"
-                onClick={() => void chronicleQuery.refetch()}
-                className="mt-4 rounded-full border border-[var(--border)] px-5 py-2 text-sm transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
-              >
-                再翻一次
-              </button>
-            </div>
-          ) : (
-            <Chronicle
-              turns={chronicleTurns}
-              memories={chronicleMemories}
+        {/* 编年史常驻挂载：切走再回来，搜索与阅读位置都在。 */}
+        <div className={tab === "chronicle" ? "flex min-h-full flex-col" : "hidden"}>
+          <Chronicle
+            journeyId={journey.id}
+            language={ui.language}
+            seedTurns={detail.turns}
+            totalTurns={detail.page.total}
             people={state.relationships.map((r) => r.name)}
             active={tab === "chronicle"}
             scrollRef={drawerScrollRef}
-              savedScrollRef={chronicleScrollRef}
-              onFork={(turn) => setConfirmFork(turn.idx)}
-            />
-          )}
+            savedScrollRef={chronicleScrollRef}
+            onFork={(turn) => setConfirmFork(turn.idx)}
+          />
         </div>
 
         {tab === "saves" && (
           <div className="pb-8 pt-5">
             <label htmlFor="save-name" className="text-sm font-bold">
-              存档名
+              {s.saveName}
             </label>
             <div className="mt-2 flex gap-2">
               <input
                 {...FIELDS.saveGame.name}
                 id="save-name"
-                aria-label="存档名"
+                aria-label={s.saveName}
                 value={saveName}
                 onChange={(e) => setSaveName(e.target.value)}
                 className="min-w-0 flex-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-5 py-2.5 outline-none transition-colors focus:border-[var(--accent)]"
@@ -1878,7 +1643,7 @@ function WorldDrawer({
                 type="button"
                 onClick={() => {
                   if (!saveName.trim()) {
-                    setNotice("给存档起个名字。");
+                    setNotice(s.nameTheSave);
                     return;
                   }
                   saveGame.mutate();
@@ -1886,19 +1651,19 @@ function WorldDrawer({
                 disabled={saveGame.isPending}
                 className="shrink-0 rounded-full bg-[var(--accent)] px-6 py-2.5 font-serif font-bold text-[var(--on-accent)] transition-opacity hover:opacity-90 disabled:opacity-60"
               >
-                {saveGame.isPending ? "存档中…" : "存档"}
+                {saveGame.isPending ? s.saving : s.save}
               </button>
             </div>
             <p className="mt-2.5 text-xs text-[var(--dim)]">
-              第{journey.day}天 · {journey.phase} · {journey.location}《{journey.sceneTitle}》
-              ——载入存档会从那一刻分叉出新时间线。
+              {s.dayPhaseLocationTitle(journey.day, s.phase(journey.phase), journey.location, journey.sceneTitle)}
+              {s.loadSaveForkNote}
             </p>
             {(home.data?.saves.length ?? 0) > 0 && (
               <div className="mt-6 divide-y divide-[var(--border)]">
-                {home.data?.saves.map((s) => (
-                  <div key={s.id} className="py-3.5">
-                    <p className="font-serif font-bold">{s.name}</p>
-                    <p className="mt-0.5 text-xs text-[var(--dim)]">{s.summary}</p>
+                {home.data?.saves.map((save) => (
+                  <div key={save.id} className="py-3.5">
+                    <p className="font-serif font-bold">{save.name}</p>
+                    <p className="mt-0.5 text-xs text-[var(--dim)]">{save.summary}</p>
                   </div>
                 ))}
               </div>
@@ -1906,7 +1671,7 @@ function WorldDrawer({
           </div>
         )}
 
-        {tab === "album" && <AlbumView packId={packId} journeyId={journey.id} />}
+        {tab === "album" && <AlbumView language={ui.language} packId={packId} journeyId={journey.id} />}
 
         {tab === "journey" && (
           <div className="pb-8 pt-5">
@@ -1920,23 +1685,23 @@ function WorldDrawer({
                 不再右对齐参差；随身按物品整词换行，不悬单字。 */}
             <dl className="mt-5 space-y-3.5 text-sm leading-relaxed">
               <div className="grid grid-cols-[3.25rem_1fr] gap-x-4">
-                <dt className="text-[var(--dim)]">所在</dt>
+                <dt className="text-[var(--dim)]">{s.atLabel}</dt>
                 <dd className="min-w-0 text-left">
-                  {journey.location}《{journey.sceneTitle}》
+                  {s.locationTitle(journey.location, journey.sceneTitle)}
                 </dd>
               </div>
               <div className="grid grid-cols-[3.25rem_1fr] gap-x-4">
-                <dt className="text-[var(--dim)]">循环</dt>
+                <dt className="text-[var(--dim)]">{s.cycleLabel}</dt>
                 <dd className="min-w-0 text-left">
-                  第{journey.day}天 · {journey.phase} · 已历 {journey.turnCount} 幕
+                  {s.cycleLine(journey.day, s.phase(journey.phase), journey.turnCount)}
                 </dd>
               </div>
               <div className="grid grid-cols-[3.25rem_1fr] gap-x-4">
-                <dt className="text-[var(--dim)]">金钱</dt>
+                <dt className="text-[var(--dim)]">{s.moneyLabel}</dt>
                 <dd className="min-w-0 text-left">${journey.money}</dd>
               </div>
               <div className="grid grid-cols-[3.25rem_1fr] gap-x-4">
-                <dt className="text-[var(--dim)]">体力</dt>
+                <dt className="text-[var(--dim)]">{s.staminaLabel}</dt>
                 <dd
                   className={`min-w-0 text-left ${journey.health <= 30 ? "font-bold text-[var(--blood)]" : ""}`}
                 >
@@ -1944,32 +1709,32 @@ function WorldDrawer({
                 </dd>
               </div>
               <div className="grid grid-cols-[3.25rem_1fr] gap-x-4">
-                <dt className="text-[var(--dim)]">声望</dt>
+                <dt className="text-[var(--dim)]">{s.reputationLabel}</dt>
                 <dd className="min-w-0 text-left">
                   {journey.reputation > 0 ? `+${journey.reputation}` : journey.reputation}
                 </dd>
               </div>
               <div className="grid grid-cols-[3.25rem_1fr] gap-x-4">
-                <dt className="text-[var(--dim)]">装扮</dt>
+                <dt className="text-[var(--dim)]">{s.outfitLabel}</dt>
                 <dd className="min-w-0 text-left">{state.outfit || "—"}</dd>
               </div>
               <div className="grid grid-cols-[3.25rem_1fr] gap-x-4">
-                <dt className="text-[var(--dim)]">随身</dt>
+                <dt className="text-[var(--dim)]">{s.carriedLabel}</dt>
                 <dd className="min-w-0 text-left">
                   {state.inventory.length > 0
                     ? state.inventory.map((item, i) => (
                         <span key={`${item}-${i}`} className="whitespace-nowrap">
                           {item}
-                          {i < state.inventory.length - 1 ? "、" : ""}
+                          {i < state.inventory.length - 1 ? s.inventorySep : ""}
                         </span>
                       ))
-                    : "空无一物"}
+                    : s.emptyHanded}
                 </dd>
               </div>
             </dl>
             {state.sceneItems.length > 0 && (
               <div className="mt-6">
-                <p className="text-sm text-[var(--dim)]">留在场景里的东西</p>
+                <p className="text-sm text-[var(--dim)]">{s.leftInScene}</p>
                 <ul className="mt-2.5 space-y-2">
                   {state.sceneItems.map((item, i) => (
                     <li key={i} className="font-serif text-[15px] leading-relaxed">
@@ -1982,7 +1747,7 @@ function WorldDrawer({
             )}
             {state.guestPromises.length > 0 && (
               <div className="mt-6">
-                <p className="text-sm text-[var(--dim)]">你答应过的事</p>
+                <p className="text-sm text-[var(--dim)]">{s.yourPromises}</p>
                 <ul className="mt-2.5 space-y-2">
                   {state.guestPromises.map((p, i) => (
                     <li key={i} className="font-serif text-[15px] leading-relaxed">
@@ -1995,7 +1760,7 @@ function WorldDrawer({
 
             {detail.syncCommit && (
               <p className="mt-8 text-xs text-[var(--dim)]">
-                worldsim-web 同步 <code>{detail.syncCommit}</code>
+                {s.syncedFrom} <code>{detail.syncCommit}</code>
               </p>
             )}
             <button
@@ -2011,7 +1776,7 @@ function WorldDrawer({
             {confirmReset ? (
               <div className="mt-4 rounded-[var(--radius)] bg-[var(--surface)] px-5 py-4">
                 <p className="text-sm leading-relaxed text-[var(--blood)]">
-                  删除这段旅程与全部编年史，他们会忘掉你。其他旅程不受影响。确定吗？
+                  {s.deleteJourneyConfirm}
                 </p>
                 <div className="mt-3 flex gap-5">
                   <button
@@ -2020,14 +1785,14 @@ function WorldDrawer({
                     disabled={deleteJourney.isPending}
                     className="font-serif text-sm font-bold text-[var(--blood)] underline underline-offset-4 disabled:opacity-60"
                   >
-                    确定删除
+                    {s.confirmDelete}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmReset(false)}
                     className="text-sm text-[var(--dim)] underline underline-offset-4"
                   >
-                    取消
+                    {s.cancel}
                   </button>
                 </div>
               </div>
@@ -2037,7 +1802,7 @@ function WorldDrawer({
                 onClick={() => setConfirmReset(true)}
                 className="mt-3 w-full py-2 text-center font-serif text-sm text-[var(--blood)] underline-offset-4 hover:underline"
               >
-                删除这段旅程
+                {s.deleteJourney}
               </button>
             )}
           </div>
@@ -2056,13 +1821,15 @@ function WorldDrawer({
 type Album = ApiResponse<typeof api, "getAlbum">;
 type AlbumItem = Album["items"][number];
 
-const ALBUM_GROUPS: [AlbumItem["kind"], string][] = [
-  ["still", "剧照"],
-  ["baseline", "基准图"],
-  ["preset", "预设图"],
-];
+const ALBUM_GROUPS: AlbumItem["kind"][] = ["still", "baseline", "preset"];
 
-function AlbumView({ packId, journeyId }: { packId: string; journeyId: string }) {
+function AlbumView({ language, packId, journeyId }: { language?: string; packId: string; journeyId: string }) {
+  const s = stringsFor(language);
+  const groupLabels: Record<AlbumItem["kind"], string> = {
+    still: s.albumStill,
+    baseline: s.albumBaseline,
+    preset: s.albumPreset,
+  };
   const queryClient = useQueryClient();
   const album = useQuery({
     queryKey: ["album", journeyId],
@@ -2081,30 +1848,30 @@ function AlbumView({ packId, journeyId }: { packId: string; journeyId: string })
   });
 
   if (album.isPending) {
-    return <p className="py-8 text-center font-serif text-sm text-[var(--dim)]">正在翻开相册…</p>;
+    return <p className="py-8 text-center font-serif text-sm text-[var(--dim)]">{s.albumLoading}</p>;
   }
   if (album.isError || !album.data) {
-    return <p className="py-8 text-center font-serif text-sm text-[var(--dim)]">相册一时翻不开。</p>;
+    return <p className="py-8 text-center font-serif text-sm text-[var(--dim)]">{s.albumUnavailable}</p>;
   }
   const items = album.data.items;
   if (items.length === 0) {
     return (
       <p className="py-8 text-center font-serif text-sm text-[var(--dim)]">
-        相册还空着。走过的地方、见过的人，会慢慢留在这里。
+        {s.albumEmpty}
       </p>
     );
   }
   return (
     <div className="pb-8 pt-5">
       {fullscreen && (
-        <FullscreenImage src={fullscreen.src} alt={fullscreen.alt} onClose={() => setFullscreen(null)} />
+        <FullscreenImage language={language} src={fullscreen.src} alt={fullscreen.alt} onClose={() => setFullscreen(null)} />
       )}
-      {ALBUM_GROUPS.map(([kind, label]) => {
+      {ALBUM_GROUPS.map((kind) => {
         const group = items.filter((i) => i.kind === kind);
         if (group.length === 0) return null;
         return (
           <section key={kind} className="mb-8">
-            <h3 className="mb-3 text-xs tracking-[0.4em] text-[var(--dim)]">{label}</h3>
+            <h3 className="mb-3 text-xs tracking-[0.4em] text-[var(--dim)]">{groupLabels[kind]}</h3>
             <div className="grid grid-cols-2 gap-3">
               {group.map((item) => {
                 const src = item.dataUrl ?? packAssetUrl(packId, item.asset) ?? "";
@@ -2124,7 +1891,7 @@ function AlbumView({ packId, journeyId }: { packId: string; journeyId: string })
                       <p className="truncate font-serif text-[13px]">{item.title}</p>
                       <p className="mt-0.5 truncate text-xs text-[var(--dim)]">
                         {item.subtitle}
-                        {item.kind === "still" && !item.current ? " · 已替换" : ""}
+                        {item.kind === "still" && !item.current ? s.replacedSuffix : ""}
                       </p>
                       {item.deletable && (
                         confirming ? (
@@ -2135,14 +1902,14 @@ function AlbumView({ packId, journeyId }: { packId: string; journeyId: string })
                               onClick={() => remove.mutate(item)}
                               className="font-bold text-[var(--blood)] underline underline-offset-4 disabled:opacity-60"
                             >
-                              确定删除
+                              {s.confirmDelete}
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmDelete(null)}
                               className="text-[var(--dim)] underline underline-offset-4"
                             >
-                              算了
+                              {s.neverMind}
                             </button>
                           </span>
                         ) : (
@@ -2151,7 +1918,7 @@ function AlbumView({ packId, journeyId }: { packId: string; journeyId: string })
                             onClick={() => setConfirmDelete(item.id)}
                             className="mt-1.5 text-xs text-[var(--dim)] underline-offset-4 hover:text-[var(--blood)] hover:underline"
                           >
-                            删除
+                            {s.delete}
                           </button>
                         )
                       )}

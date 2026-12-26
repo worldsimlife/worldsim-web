@@ -1,13 +1,15 @@
 import {
-  TIERS, FALLBACK_OPTIONS,
+  TIERS, fallbackOptions,
   normalizeTier, normalizePressure, normalizeDefense,
 } from './constants.js';
+import { languageOf } from './language.js';
 import { dueInterlocks } from './interlocks.js';
 import { migrateLedger, syncDerived, setOutfit, addCarried, removeCarried } from './items.js';
 import {
   isPlainObject, clamp, roundInt, asStringArray, basisInNarration, isNearDuplicate,
   canonicalName, aliasesOf, departedIn,
 } from './util.js';
+import { applyResidue } from './residue.js';
 
 /**
  * Pressure ledger gate: a genuine player dilemma only when the player's own
@@ -70,7 +72,7 @@ export function applySettlement(state, settlement, ctx = {}) {
   // --- options: interface layer, always exactly 3 -------------------------
   const rawOptions = asStringArray(settlement.options);
   const options = [...new Set(rawOptions)].slice(0, 3);
-  for (const fallback of FALLBACK_OPTIONS) {
+  for (const fallback of fallbackOptions(languageOf(seed))) {
     if (options.length >= 3) break;
     if (!options.includes(fallback)) options.push(fallback);
   }
@@ -413,6 +415,10 @@ export function applySettlement(state, settlement, ctx = {}) {
 
   // --- day advance flag (server invokes advanceDay atomically) ----------------------
   if (settlement.advanceDay === true) {
+    // Residue settles with the ending day, before the rollover: one
+    // fragment+trace per looping character who shared today, batch
+    // compaction when a ledger fills. Raw memories stay untouched.
+    applied.push(...applyResidue(next, settlement, canon));
     next.needsDayAdvance = true;
     applied.push('advanceDay');
   }

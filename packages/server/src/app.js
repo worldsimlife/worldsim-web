@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
 import { createPackStore, openingFromSeed } from './packs.js';
 import { sanitizeVisible } from './visible.js';
-import { createUiActions } from './ui-actions.js';
+import { createUiActions, serverStrings } from './ui-actions.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // packages/server/src -> repo root is three levels up.
@@ -100,7 +100,7 @@ export async function createApp(options = {}) {
   const webDir = path.resolve(options.webDir ?? env.WEB_DIR ?? path.join(repoRoot, 'packages', 'web', 'dist'));
 
   const db = openDb(dataDir);
-  const packStore = createPackStore(packsDir);
+  const packStore = createPackStore(packsDir, { language: env.WORLDSIM_LANGUAGE });
 
   let engine = options.engine ?? null;
   let llm = options.llm ?? null;
@@ -345,8 +345,11 @@ export async function createApp(options = {}) {
             seed, playerAction: action, companions: [],
           });
           if (violations.length > 0) {
+            const directive = typeof eng.outputLanguageDirective === 'function'
+              ? eng.outputLanguageDirective(eng.languageOf(seed)) : '';
             const rewritten = unwrapSettlement(await model.complete({
-              system: '你是 WorldSim 叙事修正器。只修正指出的问题，保留原稿的事实链、人物决定与文风，输出完整的结算对象。',
+              system: '你是 WorldSim 叙事修正器。只修正指出的问题，保留原稿的事实链、人物决定与文风，输出完整的结算对象。'
+                + (directive ? `\n\n${directive}` : ''),
               user: [
                 '【闸门局部修正】只改下列问题，其余保留。',
                 violations.map((v, i) => `${i + 1}. ${v}`).join('\n'),
@@ -358,7 +361,7 @@ export async function createApp(options = {}) {
               seed, playerAction: action, companions: [],
             });
             if (remaining.length > 0) {
-              throw new HttpError(502, 'gate_violation', '这一幕没能成立，请再试一次。');
+              throw new HttpError(502, 'gate_violation', serverStrings(eng.languageOf(seed)).sceneFailed);
             }
             settlement = { ...settlement, ...rewritten };
           }
@@ -628,7 +631,7 @@ export async function createApp(options = {}) {
         pathname !== '/api/health' &&
         !tokenOk(req)
       ) {
-        throw new HttpError(401, 'unauthorized', '需要访问令牌（WORLDSIM_ACCESS_TOKEN）');
+        throw new HttpError(401, 'unauthorized', serverStrings(env.WORLDSIM_LANGUAGE).accessTokenRequired);
       }
 
       // API routes
@@ -651,6 +654,7 @@ export async function createApp(options = {}) {
           loadSeed: (packId) => packStore.loadSeed(packId),
           loadTheme: (packId) => packStore.loadTheme(packId),
           defaultPackId: env.WORLDSIM_PACK ?? 'westworld',
+          language: env.WORLDSIM_LANGUAGE,
           syncCommit: null,
         });
         const handler = ui[body.action];

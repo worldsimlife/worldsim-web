@@ -139,6 +139,21 @@ export const SETTLEMENT_SCHEMA = {
       type: 'string',
       description: '本幕值得长期记住的一句事实；没有就留空。',
     },
+    residueUpdates: {
+      type: 'array',
+      description: '残留记忆：仅 advanceDay 跨天时写，为每位今日共同经历过的循环角色一条。residueFragment 是漂移档碎片版（重要人+重要事，精确可利用信息模糊掉）；residueTrace 是脚本档残痕版，必须比 residueFragment 更短更模糊、至多 40 字、只剩情绪与画面、不出现人名与具体事。两档不可写反。账本将满时另给 mergedResidueFragment/mergedResidueTrace 合并最旧碎片（同样 trace 更短更模糊）。非跨天省略。',
+      items: {
+        type: 'object',
+        required: ['character'],
+        properties: {
+          character: { type: 'string' },
+          residueFragment: { type: 'string', description: '漂移档碎片版：一两句，重要人与重要事，精确信息模糊掉。' },
+          residueTrace: { type: 'string', maxLength: 40, description: '脚本档残痕版：必须比 residueFragment 更短更模糊，至多 40 字，只剩情绪与画面，不出现人名、不写具体的事。' },
+          mergedResidueFragment: { type: 'string', description: '合并总残痕的漂移档碎片版。' },
+          mergedResidueTrace: { type: 'string', maxLength: 40, description: '合并总残痕的脚本档残痕版：比 mergedResidueFragment 更短更模糊，至多 40 字，无人名无具体事。' },
+        },
+      },
+    },
     desireThreadUpdates: {
       type: 'array',
       description: '玩家欲望的多条线索，可新增、演化、了结；引擎内部评估，不下发 UI。',

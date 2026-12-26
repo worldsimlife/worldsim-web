@@ -21,6 +21,7 @@ import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
 import { chatUiFor, resolveSceneTheme, scopedStorageKey, type ChatUi, type PackUi } from "./pack-ui";
 import { packAssetUrl } from "./pack-assets";
+import { stringsFor } from "./i18n";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -34,21 +35,7 @@ const EMOTIONS = [
 ] as const;
 type Emotion = (typeof EMOTIONS)[number];
 
-// 无表情套时的表情文字：逐句 emotion 映射成一句克制的神态描写，
-// 性别中性、不带人名。neutral 不出字——末句停留后随回落一起
-// 淡掉，界面回到安静。
-const EMOTION_LINES: Record<Emotion, string> = {
-  neutral: "",
-  happy: "眼里有了笑意",
-  laugh: "笑出了声",
-  shy: "羞赧地垂下眼",
-  surprised: "明显吃了一惊",
-  sad: "神色黯了下来",
-  angry: "脸色沉了下来",
-  thinking: "像在掂量什么",
-  troubled: "眉头微微皱起",
-  sleepy: "眼皮有些发沉",
-};
+// 无表情套时的表情文字在 i18n 词表（emotionLines），按语言取。
 
 const REST_AFTER = 2_500; // 末句表情停留约 2.5s 再切回平静（同样只渐变）
 // 表情切换 = 纯平滑渐变：图在约 800ms 里交叉淡化（逐句、
@@ -208,7 +195,8 @@ export function ChatView({
       onSessionId?.(id);
     }
   };
-  const chat = chatUiFor(ui.chat, character ?? ui.chat.character);
+  const s = stringsFor(ui.language);
+  const chat = chatUiFor(ui.chat, character ?? ui.chat.character, ui.language);
   const titleColor = useTitleColor(packAssetUrl(packId, chat.expressions.neutral));
   // 深色近景（Clementine/Maeve 的酒馆暗光）前，暖白玻璃会变成
   // 一块灰雾、深字压在亮皮肤上读不清；这类图改用深色玻璃配奶油字，
@@ -509,6 +497,7 @@ export function ChatView({
           {Object.keys(chat.expressions ?? {}).length === 0 && (
             <div className="mb-3 w-full">
               <EmotionLine
+                language={ui.language}
                 emotion={emotion}
                 overPortrait={false}
                 dimColor={(resolveSceneTheme(ui, scene.location, scene.phase).vars as Record<string, string>)["--dim"]}
@@ -533,9 +522,9 @@ export function ChatView({
             className="rounded-full border border-dashed border-[#f5ecdc]/40 bg-black/25 px-5 py-2 font-serif text-[13px] text-[#f5ecdc]/85 backdrop-blur transition-colors hover:bg-black/40 hover:text-[#f5ecdc] disabled:opacity-70"
           >
             {portraitBusy ? (
-              <span className="pulse-dot">正在生成基准图…</span>
+              <span className="pulse-dot">{s.generatingBaseline}</span>
             ) : (
-              "生成一张基准图"
+              s.generateBaseline
             )}
           </button>
         </div>
@@ -571,7 +560,7 @@ export function ChatView({
             className="mt-3 min-w-0 truncate text-center font-serif text-sm transition-colors duration-300"
             style={{ color: titleColor }}
           >
-            {chat.displayName ?? chat.character} · 第{scene.day}天{scene.phase} · {scene.location}
+            {s.chatSceneLine(chat.displayName ?? chat.character, scene.day, s.phase(scene.phase), scene.location)}
           </p>
           <button
             type="button"
@@ -594,6 +583,7 @@ export function ChatView({
         {Object.keys(chat.expressions ?? {}).length === 0 &&
           !(portraitOffer && !portraitUrl && journeyId) && (
           <EmotionLine
+            language={ui.language}
             emotion={emotion}
             overPortrait={!!portraitUrl}
             dimColor={(resolveSceneTheme(ui, scene.location, scene.phase).vars as Record<string, string>)["--dim"]}
@@ -711,7 +701,7 @@ export function ChatView({
                   key="stop"
                   type="button"
                   onClick={stopSpeaking}
-                  aria-label={chat.stopLabel ?? "让她停一下"}
+                  aria-label={chat.stopLabel ?? s.stopHer}
                   className="grid h-11 w-11 shrink-0 place-items-center rounded-full transition-transform active:scale-95"
                   style={{ background: accent, color: onAccent }}
                 >
@@ -757,23 +747,23 @@ export function ChatView({
               <button
                 type="button"
                 onClick={() => setHistoryOpen(false)}
-                aria-label="关闭交谈记录"
+                aria-label={s.closeHistory}
                 className="rounded-full border border-[#dcc9a3] px-3.5 py-1.5 text-sm text-[#7a6248]"
               >
-                关闭
+                {s.close}
               </button>
             </div>
             <div ref={historyRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto pb-safe">
               {messages.length === 0 && (
                 <p className="py-8 text-center font-serif text-sm text-[#8a7554]">
-                  还没有交谈记录。
+                  {s.noHistory}
                 </p>
               )}
               {messages.map((m) => (
                 <div key={m.id} className={m.role === "guest" ? "text-right" : "text-left"}>
                   <p className="text-[11px] tracking-wide text-[#a08a68]">
                     {m.role === "guest" ? journey.guestName : (chat.displayName ?? chat.character)}
-                    {" · "}第{m.day}天{m.phase} · {m.location}
+                    {" · "}{s.historyDayPhase(m.day, s.phase(m.phase), m.location)}
                   </p>
                   {m.role === "guest" ? (
                     <p
@@ -796,7 +786,7 @@ export function ChatView({
                       }}
                       className="mt-1 text-xs text-[#a35d2a] underline-offset-4 hover:underline"
                     >
-                      再听她说一遍
+                      {s.replayHer}
                     </button>
                   )}
                 </div>
@@ -814,10 +804,12 @@ export function ChatView({
    切换同一节奏。基准图覆盖默认层时字压在图上，改奶油字加柔影
    保证可读；在默认层上用时段主题的次级字色。 */
 function EmotionLine({
+  language,
   emotion,
   overPortrait,
   dimColor,
 }: {
+  language?: string;
   emotion: Emotion;
   overPortrait: boolean;
   dimColor?: string;
@@ -829,7 +821,7 @@ function EmotionLine({
     setShown((s) => (s.cur === emotion ? s : { cur: emotion, prev: s.cur }));
   }, [emotion]);
   const line = (e: Emotion, cls: string) => {
-    const text = EMOTION_LINES[e];
+    const text = stringsFor(language).emotionLines[e];
     if (!text) return null;
     return (
       <p
@@ -873,11 +865,12 @@ function ChatDefaultLayer({
   const theme = resolveSceneTheme(ui, scene.location, scene.phase);
   const vars = theme.vars as Record<string, string>;
   const name = chat.displayName ?? chat.character;
+  const s = stringsFor(ui.language);
   const subline = present
     ? identity
     : identity
-      ? `${identity} · 不在身边`
-      : "不在身边 · 远程私聊";
+      ? s.notBesideIdentity(identity)
+      : s.notBesideRemote;
   return (
     <div
       className="absolute inset-0 overflow-hidden"

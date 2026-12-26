@@ -17,3 +17,8 @@ export {
   chatHasPresetPortrait, chatPortraitPrompt,
 } from './src/chat.js';
 export { stillOffer, stillCast, stillPrompt } from './src/stills.js';
+export {
+  DEFAULT_LANGUAGE, normalizeLanguage, languageOf, isDefaultLanguage,
+  dictionaryKey, languageName, outputLanguageDirective,
+} from './src/language.js';
+export { residueOf, residueLines, sanitizeResidueTrace, RESIDUE_KEEP, RESIDUE_MERGE_AT } from './src/residue.js';

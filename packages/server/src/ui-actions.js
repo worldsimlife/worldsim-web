@@ -17,6 +17,108 @@ const TURN_WINDOW = 20;
 // fallback for packs that do not declare them.
 const FALLBACK_IDENTITY_LABELS = { guest: '游客' };
 
+// Framework copy the server composes for the player (errors, album
+// captions, save summaries). Pack-authored copy (theme ui, identity
+// labels, archives) is never translated here. Dictionaries are keyed
+// by primary language subtag; unknown languages fall back to zh.
+export const SERVER_STRINGS = {
+  zh: {
+    sceneFailed: '这一幕没能成立，请再试一次。',
+    sceneFrozen: '世界在你眼前凝固了一瞬，这一幕没能成立。请再试一次。',
+    sayAction: '说说你想做什么，或者点一个行动。',
+    journeyNotFound: '这段旅程找不到了。',
+    turnIdTaken: '这一幕的编号已被另一个行动占用。',
+    cannotChat: '这个人还不能这样交谈。',
+    noImageGen: '这个世界没有配文生图，留不下剧照。',
+    sceneNotFound: '这一幕找不到了。',
+    noStillHere: '这一幕不留剧照。',
+    presetUndeletable: '预设图不能删。',
+    imageNotFound: '这张图找不到了。',
+    sayReception: '说点什么——回答、追问，或者拒绝。',
+    receptionInterrupted: '话卡在半途，接待中断了。点「再说一次」对方会接着听。',
+    noForkPoint: '这一幕没有留下分叉点。',
+    saveNotFound: '这个存档已不在了。',
+    notYetMet: '她还没来到你面前。',
+    chatNoReply: '她一时没有开口，再试一次。',
+    sayChat: '说点什么再送出去。',
+    chatUndelivered: '这句话没能递到她面前。点「再说一次」她会接着听，不必重打。',
+    unnamedSave: '未命名存档',
+    enterWorld: '进入这个世界',
+    guest: '游客',
+    accessTokenRequired: '需要访问令牌（WORLDSIM_ACCESS_TOKEN）',
+    hatWhite: '白帽',
+    hatBlack: '黑帽',
+    albumThreshold: '门槛',
+    albumReception: '接待',
+    albumScene: '场景',
+    albumPreset: '设定图',
+    albumBaseline: '基准图',
+    heldBy: (name) => `在 ${name} 手里`,
+    dayPhase: (day, phase, location) => `第${day}天 · ${phase} · ${location}`,
+    saveSummary: (name, day, phase, location, title) =>
+      `${name} · 第${day}天 · ${phase} · ${location}《${title}》`,
+    phases: {
+      '清晨': '清晨', '黎明': '黎明', '上午': '上午', '正午': '正午',
+      '中午': '中午', '下午': '下午', '黄昏': '黄昏', '傍晚': '傍晚',
+      '夜晚': '夜晚', '晚上': '晚上', '深夜': '深夜', '午夜': '午夜',
+    },
+  },
+  en: {
+    sceneFailed: 'That scene could not take shape. Please try again.',
+    sceneFrozen: 'The world froze for a moment and that scene could not take shape. Please try again.',
+    sayAction: 'Say what you want to do, or pick an action.',
+    journeyNotFound: 'That journey could not be found.',
+    turnIdTaken: 'That scene number was already taken by another action.',
+    cannotChat: 'You cannot talk with this person that way yet.',
+    noImageGen: 'This world has no image generation configured, so no still can be kept.',
+    sceneNotFound: 'That scene could not be found.',
+    noStillHere: 'No still is kept for this scene.',
+    presetUndeletable: 'Preset images cannot be deleted.',
+    imageNotFound: 'That image could not be found.',
+    sayReception: 'Say something — answer, ask back, or refuse.',
+    receptionInterrupted: 'The words caught halfway and the reception broke off. Tap "Say it again" and they will pick up where you left off.',
+    noForkPoint: 'This scene left no fork point behind.',
+    saveNotFound: 'That save is gone.',
+    notYetMet: 'They have not come before you yet.',
+    chatNoReply: 'They did not speak just then. Please try again.',
+    sayChat: 'Say something before sending.',
+    chatUndelivered: 'That line never reached them. Tap "Say it again" and they will pick up where you left off — no need to retype.',
+    unnamedSave: 'Untitled save',
+    enterWorld: 'Enter this world',
+    guest: 'Guest',
+    accessTokenRequired: 'Access token required (WORLDSIM_ACCESS_TOKEN)',
+    hatWhite: 'white hat',
+    hatBlack: 'black hat',
+    albumThreshold: 'Threshold',
+    albumReception: 'Reception',
+    albumScene: 'Scene',
+    albumPreset: 'Character sheet',
+    albumBaseline: 'Baseline portrait',
+    heldBy: (name) => `in ${name}'s hands`,
+    dayPhase: (day, phase, location) => `Day ${day} · ${phase} · ${location}`,
+    saveSummary: (name, day, phase, location, title) =>
+      `${name} · Day ${day} · ${phase} · ${location} — ${title}`,
+    phases: {
+      '清晨': 'early morning', '黎明': 'dawn', '上午': 'morning',
+      '正午': 'noon', '中午': 'midday', '下午': 'afternoon',
+      '黄昏': 'dusk', '傍晚': 'evening', '夜晚': 'night',
+      '晚上': 'night', '深夜': 'late night', '午夜': 'midnight',
+    },
+  },
+};
+
+export function serverStrings(language) {
+  const primary = String(language ?? '').trim().toLowerCase().split('-')[0];
+  return SERVER_STRINGS[primary] ?? SERVER_STRINGS.zh;
+}
+
+/** Canonical phase label -> display label in the configured language.
+ *  The canonical value stays in state and theme matching; only the
+ *  rendered word changes. */
+export function phaseDisplay(phase, language) {
+  return serverStrings(language).phases[phase] ?? phase;
+}
+
 // Identity ids have one canonical form per pack (the identityTemplates
 // key). Older saves and model output may carry a retired alias id;
 // reception.identityAliases in pack config maps alias -> canonical, and
@@ -142,12 +244,15 @@ function chatLinesOf(chat, characterName, playerName) {
 // player (Chinese, no internals). Anything else — SQLite constraint
 // text, provider failures — stays in the pending row for diagnosis and
 // the player only sees that the turn did not land.
-function userFacingError(err) {
+function userFacingError(err, language) {
   const message = String(err?.message ?? err ?? '');
+  // Errors thrown through fail() are written for the player in the
+  // configured language and pass through verbatim.
+  if (err?.userFacing) return message;
   if (/[一-鿿]/.test(message) && !/SQLITE|constraint|UNIQUE/i.test(message)) {
     return message;
   }
-  return '世界在你眼前凝固了一瞬，这一幕没能成立。请再试一次。';
+  return serverStrings(language).sceneFrozen;
 }
 
 // In-flight advances by `${journeyId}:${turnId}`, per database. The
@@ -168,6 +273,7 @@ function inFlightFor(db) {
 
 /**
  * deps: { db, engine, complete(messages, schema), loadSeed(packId),
+ *         language? (deployment override, WORLDSIM_LANGUAGE),
  *         loadTheme(packId), defaultPackId, syncCommit,
  *         generateImage(prompt, options?) -> { mime, data } | null,
  *         imageCapabilities { supportsReferences, maxReferences,
@@ -186,6 +292,17 @@ export function createUiActions(deps) {
   const inFlightAdvances = inFlightFor(db);
   const packId = deps.defaultPackId ?? 'westworld';
   const seed = () => loadSeed(packId);
+  // Effective language: deployment override (deps.language, from
+  // WORLDSIM_LANGUAGE) over the pack's declared language over zh-CN.
+  const language = () => (typeof engine.languageOf === 'function'
+    ? engine.languageOf(seed(), deps.language)
+    : (deps.language ?? seed()?.pack?.language ?? 'zh-CN'));
+  const S = () => serverStrings(language());
+  const fail = (key) => {
+    const err = new Error(S()[key]);
+    err.userFacing = true;
+    return err;
+  };
   const receptionCfg = () => seed()?.pack?.reception ?? {};
   const identityLabels = () => receptionCfg().identityLabels ?? FALLBACK_IDENTITY_LABELS;
   const identityAliases = () => receptionCfg().identityAliases ?? null;
@@ -346,8 +463,9 @@ export function createUiActions(deps) {
   }
 
   // Still context for the main stage: current image (if any) and
-  // whether the quiet placeholder may show. Chronicle views pass no
-  // context, so no still data ever reaches the chronicle.
+  // whether the quiet placeholder may show. Chronicle batches pass a
+  // still id only (no image bytes, no placeholder offer): the reading
+  // page fetches each still lazily as its scene nears the viewport.
   function turnView(row, stillCtx = null) {
     let choices = [];
     try {
@@ -468,7 +586,7 @@ export function createUiActions(deps) {
         inventory: vis.player?.inventory ?? state.player?.inventory ?? [],
         sceneItems: (vis.sceneItems ?? []).map((i) => ({
           name: i.name,
-          location: i.location ?? (i.holder ? `在 ${i.holder} 手里` : ''),
+          location: i.location ?? (i.holder ? S().heldBy(i.holder) : ''),
           spot: i.spot ?? '',
         })),
         guestPromises: (vis.promises ?? [])
@@ -485,7 +603,7 @@ export function createUiActions(deps) {
     const messages = engine.buildPrompt(state, s, action);
     let settlement = await complete(messages, engine.SETTLEMENT_SCHEMA);
     if (!settlement || typeof settlement.narration !== 'string') {
-      throw new Error('这一幕没能成立，请再试一次。');
+      throw fail('sceneFailed');
     }
     // Hard-error gates (stop-chain / pressure ledger / companion vanishing):
     // one local repair rewrite, settlement fields otherwise preserved.
@@ -500,7 +618,10 @@ export function createUiActions(deps) {
     if (violations.length > 0) {
       const repair = {
         system:
-          '你是 WorldSim 叙事修正器。只修正指出的问题，保留原稿的事实链、人物决定与文风；先修正关键人物的裁定，再一体重写叙事，输出完整的结算对象。',
+          '你是 WorldSim 叙事修正器。只修正指出的问题，保留原稿的事实链、人物决定与文风；先修正关键人物的裁定，再一体重写叙事，输出完整的结算对象。'
+          + (typeof engine.outputLanguageDirective === 'function'
+            && engine.outputLanguageDirective(language())
+            ? `\n\n${engine.outputLanguageDirective(language())}` : ''),
         user: [
           '【闸门局部修正】只改下列问题，其余事实、人物决定与叙事走向保留。',
           violations.map((v, i) => `${i + 1}. ${v}`).join('\n'),
@@ -511,13 +632,13 @@ export function createUiActions(deps) {
       };
       const rewritten = await complete(repair, engine.SETTLEMENT_SCHEMA);
       if (!rewritten || typeof rewritten.narration !== 'string') {
-        throw new Error('这一幕没能成立，请再试一次。');
+        throw fail('sceneFailed');
       }
       const remaining = engine.settlementViolations(state, rewritten, {
         seed: s, playerAction: action, companions,
       });
       if (remaining.length > 0) {
-        throw new Error('世界在你眼前凝固了一瞬，这一幕没能成立。请再试一次。');
+        throw fail('sceneFrozen');
       }
       settlement = { ...settlement, ...rewritten };
     }
@@ -578,7 +699,7 @@ function localParts(at, timezone) {
   } catch { return null; }
 }
 
-function gapText(lastAtIso, now, timezone) {
+function gapText(lastAtIso, now, timezone, language) {
   if (!lastAtIso) return '';
   const last = new Date(lastAtIso);
   const minutes = Math.max(0, Math.round((now.getTime() - last.getTime()) / 60_000));
@@ -588,36 +709,48 @@ function gapText(lastAtIso, now, timezone) {
     ? Math.round((Date.UTC(np.year, np.month - 1, np.day)
         - Date.UTC(lp.year, lp.month - 1, lp.day)) / 86_400_000)
     : null;
+  const en = String(language ?? '').toLowerCase().startsWith('en');
   let gap;
-  if (days === 1) gap = '也就是昨天';
-  else if (days === 2) gap = '也就是前天';
-  else if (minutes < 2) gap = '距今一两分钟';
-  else if (minutes < 60) gap = `距今约${minutes}分钟`;
-  else if (minutes < 24 * 60) gap = `距今约${Math.round(minutes / 60)}小时`;
-  else if (days != null && days < 7) gap = `距今约${days}天`;
-  else if (days != null && days < 14) gap = '距今约一周';
-  else if (days != null && days < 30) gap = `距今约${Math.round(days / 7)}周`;
-  else gap = `距今约${Math.max(1, Math.round(minutes / (24 * 60)))}天`;
-  return `上次这样交谈${gap}`;
+  if (days === 1) gap = en ? ' — that was yesterday' : '也就是昨天';
+  else if (days === 2) gap = en ? ' — that was the day before yesterday' : '也就是前天';
+  else if (minutes < 2) gap = en ? ' a minute or two ago' : '距今一两分钟';
+  else if (minutes < 60) gap = en ? ` about ${minutes} minutes ago` : `距今约${minutes}分钟`;
+  else if (minutes < 24 * 60) {
+    const h = Math.round(minutes / 60);
+    gap = en ? ` about ${h} hour${h === 1 ? '' : 's'} ago` : `距今约${h}小时`;
+  } else if (days != null && days < 7) gap = en ? ` about ${days} days ago` : `距今约${days}天`;
+  else if (days != null && days < 14) gap = en ? ' about a week ago' : '距今约一周';
+  else if (days != null && days < 30) {
+    const w = Math.round(days / 7);
+    gap = en ? ` about ${w} weeks ago` : `距今约${w}周`;
+  } else {
+    const d = Math.max(1, Math.round(minutes / (24 * 60)));
+    gap = en ? ` about ${d} days ago` : `距今约${d}天`;
+  }
+  return en ? `You last talked like this${gap}` : `上次这样交谈${gap}`;
 }
 
-function nowText(now, timezone) {
+function nowText(now, timezone, language) {
   const np = localParts(now, timezone);
   if (!np) return '';
   const clock = `${String(np.hour).padStart(2, '0')}:${String(np.minute).padStart(2, '0')}`;
+  if (String(language ?? '').toLowerCase().startsWith('en')) {
+    const weekday = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][np.weekday];
+    return `The player's local time is ${weekday}, ${np.year}-${String(np.month).padStart(2, '0')}-${String(np.day).padStart(2, '0')} ${clock}`;
+  }
   return `玩家那边现在是${np.year}年${np.month}月${np.day}日星期${'日一二三四五六'[np.weekday]} ${clock}`;
 }
 
   async function advanceOnce(args, action) {
-    if (!action) throw new Error('说说你想做什么，或者点一个行动。');
+    if (!action) throw fail('sayAction');
     const row = journeyRow(args.journeyId);
-    if (!row) throw new Error('这段旅程找不到了。');
+    if (!row) throw fail('journeyNotFound');
     const done = args.turnId
       ? db.prepare('SELECT * FROM turns WHERE journey_id = ? AND client_turn_id = ?')
           .get(args.journeyId, args.turnId)
       : null;
     if (done) {
-      if (done.action !== action) throw new Error('这一幕的编号已被另一个行动占用。');
+      if (done.action !== action) throw fail('turnIdTaken');
       return detail(row);
     }
     const state = JSON.parse(row.state_json);
@@ -627,7 +760,7 @@ function nowText(now, timezone) {
         .prepare('SELECT * FROM pending_turns WHERE journey_id = ? AND client_turn_id = ?')
         .get(args.journeyId, args.turnId);
       if (existingPending && existingPending.action !== action) {
-        throw new Error('这一幕的编号已被另一个行动占用。');
+        throw fail('turnIdTaken');
       }
       db.prepare(
         `INSERT INTO pending_turns (id, journey_id, client_turn_id, action, status, error, created_at, updated_at)
@@ -674,7 +807,7 @@ function nowText(now, timezone) {
           "UPDATE pending_turns SET status = 'failed', error = ?, updated_at = ? WHERE journey_id = ? AND client_turn_id = ?",
         ).run(String(err?.message ?? err).slice(0, 500), now(), args.journeyId, args.turnId);
       }
-      throw new Error(userFacingError(err));
+      throw Object.assign(new Error(userFacingError(err, language())), { userFacing: true });
     }
     return detail(journeyRow(args.journeyId));
   }
@@ -702,10 +835,10 @@ function nowText(now, timezone) {
   async function chatPortrait(args) {
     const character = String(args.character ?? '').trim();
     const row = journeyRow(args.journeyId);
-    if (!row) throw new Error('这段旅程找不到了。');
+    if (!row) throw fail('journeyNotFound');
     const state = JSON.parse(row.state_json);
     if (!engine.chatEligible?.(seed(), state, character)) {
-      throw new Error('这个人还不能这样交谈。');
+      throw fail('cannotChat');
     }
     const current = portraitState(args.journeyId, character);
     if (current.status !== 'pending') return current;
@@ -790,14 +923,14 @@ function nowText(now, timezone) {
   }
 
   async function generateStill(args) {
-    if (!generateImage) throw new Error('这个世界没有配文生图，留不下剧照。');
+    if (!generateImage) throw fail('noImageGen');
     const row = journeyRow(args.journeyId);
-    if (!row) throw new Error('这段旅程找不到了。');
+    if (!row) throw fail('journeyNotFound');
     const turnNo = Number(args.turnNo);
     const turn = db.prepare(
       'SELECT * FROM turns WHERE journey_id = ? AND turn_no = ?',
     ).get(args.journeyId, turnNo);
-    if (!turn) throw new Error('这一幕找不到了。');
+    if (!turn) throw fail('sceneNotFound');
     const current = db.prepare(
       'SELECT id, mime, data FROM turn_images WHERE journey_id = ? AND turn_no = ? AND is_current = 1',
     ).get(args.journeyId, turnNo);
@@ -806,7 +939,7 @@ function nowText(now, timezone) {
     }
     if (!current) {
       const ctx = stillContexts(args.journeyId, [turn]).get(turnNo);
-      if (!ctx?.stillOffer) throw new Error('这一幕不留剧照。');
+      if (!ctx?.stillOffer) throw fail('noStillHere');
     }
     const key = `still:${args.journeyId}:${turnNo}`;
     let promise = inFlightAdvances.get(key)?.promise;
@@ -884,7 +1017,7 @@ function nowText(now, timezone) {
   // included). Presets are never deletable; generated images are.
   function getAlbum(args) {
     const row = journeyRow(args.journeyId);
-    if (!row) throw new Error('这段旅程找不到了。');
+    if (!row) throw fail('journeyNotFound');
     const state = JSON.parse(row.state_json);
     const s = seed();
     const ui = s?.pack?.theme?.ui ?? {};
@@ -909,8 +1042,8 @@ function nowText(now, timezone) {
       });
     };
     // The door and the reception were seen before the first scene.
-    addPreset(ui.threshold?.heroAsset, ui.threshold?.heroAlt, '门槛');
-    addPreset(ui.reception?.heroAsset, ui.reception?.heroAlt, '接待');
+    addPreset(ui.threshold?.heroAsset, ui.threshold?.heroAlt, S().albumThreshold);
+    addPreset(ui.reception?.heroAsset, ui.reception?.heroAlt, S().albumReception);
     for (const v of ui.sceneVisuals ?? []) {
       if (!v?.asset) continue;
       const reached = v.locationPattern
@@ -918,21 +1051,21 @@ function nowText(now, timezone) {
           try { return new RegExp(v.locationPattern).test(loc); } catch { return false; }
         })
         : turnCount > 0;
-      if (reached) addPreset(v.asset, v.alt, '场景');
+      if (reached) addPreset(v.asset, v.alt, S().albumScene);
     }
     for (const c of engine.chatCharacters ? engine.chatCharacters(s) : []) {
       const neutral = c.expressions?.neutral;
       if (!neutral || engine.isChatExcluded?.(s, c.name)) continue;
       const met = c.name === s?.pack?.reception?.character
         || engine.hasMetCharacter?.(state, c.name);
-      if (met) addPreset(neutral, c.name, '设定图');
+      if (met) addPreset(neutral, c.name, S().albumPreset);
     }
     for (const img of db.prepare(
       'SELECT character, mime, data, created_at FROM chat_images WHERE journey_id = ? ORDER BY created_at ASC',
     ).all(args.journeyId)) {
       items.push({
         id: `baseline:${img.character}`, kind: 'baseline',
-        character: img.character, title: img.character, subtitle: '基准图',
+        character: img.character, title: img.character, subtitle: S().albumBaseline,
         dataUrl: dataUrlOf(img.mime, img.data), deletable: true,
         createdAt: img.created_at,
       });
@@ -949,7 +1082,7 @@ function nowText(now, timezone) {
         id: img.id, kind: 'still', turnNo: img.turn_no,
         title: t?.scene_title ? `《${t.scene_title}》` : (t?.location ?? ''),
         subtitle: t
-          ? `第${t.day ?? 1}天 · ${phaseLabel(t.time_of_day)} · ${t.location ?? ''}`
+          ? S().dayPhase(t.day ?? 1, phaseDisplay(phaseLabel(t.time_of_day), language()), t.location ?? '')
           : '',
         current: img.is_current === 1,
         dataUrl: dataUrlOf(img.mime, img.data), deletable: true,
@@ -961,8 +1094,8 @@ function nowText(now, timezone) {
 
   function deleteAlbumImage(args) {
     const row = journeyRow(args.journeyId);
-    if (!row) throw new Error('这段旅程找不到了。');
-    if (args.kind === 'preset') throw new Error('预设图不能删。');
+    if (!row) throw fail('journeyNotFound');
+    if (args.kind === 'preset') throw fail('presetUndeletable');
     if (args.kind === 'baseline') {
       const character = String(args.id ?? '').replace(/^baseline:/, '');
       db.prepare('DELETE FROM chat_images WHERE journey_id = ? AND character = ?')
@@ -976,7 +1109,183 @@ function nowText(now, timezone) {
         .run(args.journeyId, String(args.id ?? ''));
       return { ok: true };
     }
-    throw new Error('这张图找不到了。');
+    throw fail('imageNotFound');
+  }
+
+  // Chronicle paging: the reading page fetches one batch at a time by
+  // scene cursor instead of receiving the whole journey up front.
+  // Cursors are turn_no (idx): beforeIdx / afterIdx fetch the adjacent
+  // batch, aroundIdx / day fetch a batch centred on a jump target, and
+  // no cursor means the latest batch (current progress). Every reply
+  // carries total + a light day index so the jump select and totals
+  // line work without holding every scene in memory.
+  const CHRONICLE_COLS = 'id, turn_no, client_turn_id, action, narration, options_json, day, time_of_day, scene_title, location, created_at, (state_gz IS NOT NULL) AS has_snapshot';
+  const clampLimit = (value, dflt, max) => {
+    const n = Math.floor(Number(value));
+    return Number.isFinite(n) && n > 0 ? Math.min(n, max) : dflt;
+  };
+
+  function chronicleMeta(journeyId) {
+    const total = db
+      .prepare('SELECT COUNT(*) AS n FROM turns WHERE journey_id = ?')
+      .get(journeyId).n;
+    const days = db
+      .prepare('SELECT day, COUNT(*) AS n, MIN(turn_no) AS first_idx FROM turns WHERE journey_id = ? GROUP BY day ORDER BY day ASC')
+      .all(journeyId)
+      .map((d) => ({ day: d.day ?? 1, count: d.n, firstIdx: d.first_idx }));
+    return { total, days };
+  }
+
+  function chronicleBatch(journeyId, args) {
+    const limit = clampLimit(args.limit, 12, 50);
+    let rows;
+    if (Number.isFinite(args.beforeIdx)) {
+      rows = db
+        .prepare(`SELECT ${CHRONICLE_COLS} FROM turns WHERE journey_id = ? AND turn_no < ? ORDER BY turn_no DESC LIMIT ?`)
+        .all(journeyId, args.beforeIdx, limit)
+        .reverse();
+    } else if (Number.isFinite(args.afterIdx)) {
+      rows = db
+        .prepare(`SELECT ${CHRONICLE_COLS} FROM turns WHERE journey_id = ? AND turn_no > ? ORDER BY turn_no ASC LIMIT ?`)
+        .all(journeyId, args.afterIdx, limit);
+    } else {
+      let centre = null;
+      if (Number.isFinite(args.aroundIdx)) {
+        centre = args.aroundIdx;
+      } else if (Number.isFinite(args.day)) {
+        const first = db
+          .prepare('SELECT MIN(turn_no) AS idx FROM turns WHERE journey_id = ? AND day = ?')
+          .get(journeyId, args.day);
+        centre = first?.idx ?? null;
+      }
+      if (centre === null) {
+        rows = db
+          .prepare(`SELECT ${CHRONICLE_COLS} FROM turns WHERE journey_id = ? ORDER BY turn_no DESC LIMIT ?`)
+          .all(journeyId, limit)
+          .reverse();
+      } else {
+        // Two scenes of run-up before the target, then forward; near
+        // the end of the journey the batch slides back so it stays full.
+        const start = Math.max(0, centre - 2);
+        rows = db
+          .prepare(`SELECT ${CHRONICLE_COLS} FROM turns WHERE journey_id = ? AND turn_no >= ? ORDER BY turn_no ASC LIMIT ?`)
+          .all(journeyId, start, limit);
+        if (rows.length < limit && start > 0) {
+          const head = db
+            .prepare(`SELECT ${CHRONICLE_COLS} FROM turns WHERE journey_id = ? AND turn_no < ? ORDER BY turn_no DESC LIMIT ?`)
+            .all(journeyId, start, limit - rows.length)
+            .reverse();
+          rows = [...head, ...rows];
+        }
+      }
+    }
+    const { total, days } = chronicleMeta(journeyId);
+    const firstIdx = rows[0]?.turn_no ?? null;
+    const lastIdx = rows[rows.length - 1]?.turn_no ?? null;
+    // Stills travel with their scene as an id only: the reading page
+    // fetches each image separately (getTurnStill) when it nears the
+    // viewport, so text arrives first and image bytes never block it.
+    const stillIds = new Map();
+    if (rows.length) {
+      const marks = rows.map(() => '?').join(', ');
+      for (const img of db
+        .prepare(`SELECT id, turn_no FROM turn_images WHERE journey_id = ? AND is_current = 1 AND turn_no IN (${marks})`)
+        .all(journeyId, ...rows.map((r) => r.turn_no))) {
+        stillIds.set(img.turn_no, img.id);
+      }
+    }
+    // Day/phase of the scene just before the batch, so chapter and
+    // phase headings render correctly mid-day without fetching it.
+    let prev = null;
+    if (firstIdx !== null && firstIdx > 0) {
+      const p = db
+        .prepare('SELECT day, time_of_day FROM turns WHERE journey_id = ? AND turn_no = ?')
+        .get(journeyId, firstIdx - 1);
+      if (p) prev = { day: p.day ?? 1, phase: phaseLabel(p.time_of_day) };
+    }
+    return {
+      turns: rows.map((t) => turnView(t, {
+        still: stillIds.has(t.turn_no) ? { id: stillIds.get(t.turn_no) } : null,
+        stillOffer: false,
+      })),
+      total,
+      days,
+      prev,
+      hasEarlier: firstIdx !== null && firstIdx > 0,
+      hasLater: lastIdx !== null && lastIdx < total - 1,
+    };
+  }
+
+  // Server-side chronicle search: returns hit scenes with a snippet,
+  // never the full text. Matches narration / player action / scene
+  // title / location, plus "第N天" / "day N" and phase names.
+  const PHASE_HOURS = {
+    '清晨': [5, 8], '上午': [8, 12], '正午': [12, 13],
+    '下午': [13, 17], '黄昏': [17, 20], '夜晚': [20, 24], '深夜': [0, 5],
+  };
+
+  function snippetAround(fields, query) {
+    for (const field of fields) {
+      const flat = String(field ?? '').replace(/\s+/g, ' ');
+      const idx = flat.indexOf(query);
+      if (idx >= 0) {
+        const start = Math.max(0, idx - 22);
+        const end = Math.min(flat.length, idx + query.length + 34);
+        return {
+          before: `${start > 0 ? '…' : ''}${flat.slice(start, idx)}`,
+          hit: query,
+          after: `${flat.slice(idx + query.length, end)}${end < flat.length ? '…' : ''}`,
+        };
+      }
+    }
+    const flat = String(fields[0] ?? '').replace(/\s+/g, ' ').trim();
+    return { before: flat.length > 72 ? `${flat.slice(0, 72)}…` : flat, hit: '', after: '' };
+  }
+
+  function searchChronicleHits(journeyId, args) {
+    const query = String(args.query ?? '').trim();
+    if (!query) return { hits: [], total: 0 };
+    const limit = clampLimit(args.limit, 30, 100);
+    const offset = Math.max(0, Math.floor(Number(args.offset)) || 0);
+    const like = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const clauses = [
+      "narration LIKE ? ESCAPE '\\'",
+      "action LIKE ? ESCAPE '\\'",
+      "scene_title LIKE ? ESCAPE '\\'",
+      "location LIKE ? ESCAPE '\\'",
+    ];
+    const params = [journeyId, like, like, like, like];
+    const dayMatch = query.match(/^(?:第\s*(\d+)\s*天|day\s*(\d+))$/i);
+    if (dayMatch) {
+      clauses.push('day = ?');
+      params.push(Number(dayMatch[1] ?? dayMatch[2]));
+    }
+    const phaseHours = PHASE_HOURS[query];
+    if (phaseHours) {
+      // time_of_day may be a clock ("07:30") or a phase word ("清晨"):
+      // hour-range matching only applies to clock values, phase words
+      // match directly. (CAST of a word is 0, which would otherwise
+      // dump every text-timed scene into 深夜.)
+      clauses.push("(time_of_day = ? OR (time_of_day GLOB '[0-9]*:[0-9]*' AND CAST(substr(time_of_day, 1, instr(time_of_day, ':') - 1) AS INTEGER) >= ? AND CAST(substr(time_of_day, 1, instr(time_of_day, ':') - 1) AS INTEGER) < ?))");
+      params.push(query, phaseHours[0], phaseHours[1]);
+    }
+    const where = `journey_id = ? AND (${clauses.join(' OR ')})`;
+    const total = db.prepare(`SELECT COUNT(*) AS n FROM turns WHERE ${where}`).get(...params).n;
+    const rows = db
+      .prepare(`SELECT id, turn_no, action, narration, day, time_of_day, scene_title, location FROM turns WHERE ${where} ORDER BY turn_no ASC LIMIT ? OFFSET ?`)
+      .all(...params, limit, offset);
+    return {
+      total,
+      hits: rows.map((row) => ({
+        id: row.id,
+        idx: row.turn_no,
+        day: row.day ?? 1,
+        phase: phaseLabel(row.time_of_day),
+        location: row.location ?? '',
+        sceneTitle: row.scene_title ?? '',
+        snippet: snippetAround([row.narration, row.action, row.scene_title, row.location], query),
+      })),
+    };
   }
 
   return {
@@ -1009,15 +1318,17 @@ function nowText(now, timezone) {
           const state = JSON.parse(row.state_json);
           return {
             id: row.id,
-            name: row.name ?? '未命名存档',
-            summary:
-              `${state.player?.name ?? 'Guest'} · 第${state.day ?? 1}天 · ` +
-              `${phaseLabel(state.timeOfDay)} · ${state.location ?? ''}《${state.sceneTitle ?? ''}》`,
+            name: row.name ?? S().unnamedSave,
+            summary: S().saveSummary(
+              state.player?.name ?? 'Guest', state.day ?? 1,
+              phaseDisplay(phaseLabel(state.timeOfDay), language()),
+              state.location ?? '', state.sceneTitle ?? ''),
             updatedAt: row.created_at,
           };
         });
       return {
         packId,
+        language: language(),
         packUi: deps.loadTheme?.(packId)?.ui ?? null,
         journeys,
         saves,
@@ -1032,7 +1343,7 @@ function nowText(now, timezone) {
 
     async receptionTurn(args) {
       const message = String(args.message ?? '').trim();
-      if (!message) throw new Error('说点什么——回答、追问，或者拒绝。');
+      if (!message) throw fail('sayReception');
       const session = receptionSessionRow(args.sessionId);
       const sessionState = normalizeSessionState(
         session?.state_json ? JSON.parse(session.state_json) : null,
@@ -1059,7 +1370,7 @@ function nowText(now, timezone) {
       });
       const out = await complete(messages, engine.RECEPTION_SCHEMA);
       if (!out || typeof out.reply !== 'string' || !out.reply.trim()) {
-        throw new Error('话卡在半途，接待中断了。点「再说一次」对方会接着听。');
+        throw fail('receptionInterrupted');
       }
       const upd = out.angelaUpdate ?? {};
       // Integer scales: round at accumulation so fractional model deltas
@@ -1107,7 +1418,9 @@ function nowText(now, timezone) {
       const hat = args.hat === 'black' ? 'black' : 'white';
       const outfitText = args.outfit ? String(args.outfit) : (template?.outfit ?? '');
       const outfit = splitOutfit(outfitText);
-      if (!outfitText.includes('帽')) outfit.unshift(hat === 'black' ? '黑帽' : '白帽');
+      if (!outfitText.includes('帽') && !/\bhat\b/i.test(outfitText)) {
+        outfit.unshift(hat === 'black' ? S().hatBlack : S().hatWhite);
+      }
       const state = engine.createInitialState(s, {
         playerName: guestName,
         identity: label,
@@ -1176,7 +1489,7 @@ function nowText(now, timezone) {
       }
 
       const { settlement, newState } = await runSettlement(
-        state, transition.action ?? '进入这个世界', null);
+        state, transition.action ?? S().enterWorld, null);
       // The boarding scene is turn 0; later advances count from 1.
       newState.turn = 0;
       const id = randomUUID();
@@ -1196,7 +1509,7 @@ function nowText(now, timezone) {
 
     async getJourney(args) {
       const row = journeyRow(args.id);
-      if (!row) throw new Error('这段旅程找不到了。');
+      if (!row) throw fail('journeyNotFound');
       return detail(row);
     },
 
@@ -1207,7 +1520,7 @@ function nowText(now, timezone) {
       const inFlight = inFlightAdvances.get(key);
       if (inFlight) {
         if (inFlight.action !== action) {
-          throw new Error('这一幕的编号已被另一个行动占用。');
+          throw fail('turnIdTaken');
         }
         return inFlight.promise;
       }
@@ -1233,21 +1546,30 @@ function nowText(now, timezone) {
 
     async getChronicleTurns(args) {
       const row = journeyRow(args.journeyId);
-      if (!row) throw new Error('这段旅程找不到了。');
-      const rows = db
-        .prepare('SELECT id, turn_no, client_turn_id, action, narration, options_json, day, time_of_day, scene_title, location, created_at, (state_gz IS NOT NULL) AS has_snapshot FROM turns WHERE journey_id = ? ORDER BY turn_no ASC')
-        .all(args.journeyId);
-      const state = JSON.parse(row.state_json);
-      return {
-        turns: rows.map(turnView),
-        total: rows.length,
-        memories: (state.memories ?? []).map((m) => m.text),
-      };
+      if (!row) throw fail('journeyNotFound');
+      return chronicleBatch(args.journeyId, args);
+    },
+
+    async searchChronicle(args) {
+      const row = journeyRow(args.journeyId);
+      if (!row) throw fail('journeyNotFound');
+      return searchChronicleHits(args.journeyId, args);
+    },
+
+    // One scene's current still, fetched by the chronicle reading page
+    // as the scene nears the viewport (lazy, after the text).
+    async getTurnStill(args) {
+      const row = journeyRow(args.journeyId);
+      if (!row) throw fail('journeyNotFound');
+      const img = db
+        .prepare('SELECT id, mime, data FROM turn_images WHERE journey_id = ? AND turn_no = ? AND is_current = 1')
+        .get(args.journeyId, args.turnNo);
+      return { still: img ? { id: img.id, dataUrl: dataUrlOf(img.mime, img.data) } : null };
     },
 
     async saveGame(args) {
       const row = journeyRow(args.journeyId);
-      if (!row) throw new Error('这段旅程找不到了。');
+      if (!row) throw fail('journeyNotFound');
       const state = JSON.parse(row.state_json);
       const id = randomUUID();
       const name = String(args.name ?? '').trim() || `第${state.day ?? 1}天 · ${state.location ?? ''}`;
@@ -1259,11 +1581,11 @@ function nowText(now, timezone) {
 
     async forkJourney(args) {
       const row = journeyRow(args.journeyId);
-      if (!row) throw new Error('这段旅程找不到了。');
+      if (!row) throw fail('journeyNotFound');
       const turn = db
         .prepare('SELECT turn_no, state_gz FROM turns WHERE journey_id = ? AND turn_no = ?')
         .get(args.journeyId, args.turnNo);
-      if (!turn?.state_gz) throw new Error('这一幕没有留下分叉点。');
+      if (!turn?.state_gz) throw fail('noForkPoint');
       const stateJson = gunzipSync(turn.state_gz).toString('utf8');
       const state = JSON.parse(stateJson);
       const id = randomUUID();
@@ -1307,7 +1629,7 @@ function nowText(now, timezone) {
 
     async loadSave(args) {
       const save = db.prepare('SELECT * FROM saves WHERE id = ?').get(args.saveId);
-      if (!save) throw new Error('这个存档已不在了。');
+      if (!save) throw fail('saveNotFound');
       // Loading forks a new timeline from the saved moment.
       const state = JSON.parse(save.state_json);
       const id = randomUUID();
@@ -1349,7 +1671,7 @@ function nowText(now, timezone) {
     async openChat(args) {
       const character = String(args.character ?? '').trim();
       if (engine.isChatExcluded?.(seed(), character)) {
-        throw new Error('这个人还不能这样交谈。');
+        throw fail('cannotChat');
       }
       // Reception chat: before boarding there is no journey yet — the
       // chat binds to the reception session instead, and everything it
@@ -1357,7 +1679,7 @@ function nowText(now, timezone) {
       // the journey at boarding. Only the receptionist is here to talk to.
       if (args.reception) {
         if (character !== (receptionCfg().character ?? character)) {
-          throw new Error('她还没来到你面前。');
+          throw fail('notYetMet');
         }
         const session = receptionSessionRow(args.reception.sessionId);
         const sessionState = normalizeSessionState(
@@ -1388,8 +1710,8 @@ function nowText(now, timezone) {
         }
         const messages = engine.buildChatPrompt(state, seed(), {
           character, kind: 'opening', phaseLabel: scene.phase,
-          gapText: gapText(rec.lastChatAt, nowDate, args.timezone),
-          nowText: nowText(nowDate, args.timezone),
+          gapText: gapText(rec.lastChatAt, nowDate, args.timezone, language()),
+          nowText: nowText(nowDate, args.timezone, language()),
           reception: {
             draft,
             history: Array.isArray(args.reception.history) ? args.reception.history : [],
@@ -1401,7 +1723,7 @@ function nowText(now, timezone) {
           kind: 'opening', replyId: randomUUID(), at: nowDate.toISOString(),
           phaseLabel: scene.phase, storyMark, sessionTag: sessionId,
         });
-        if (!result.reply) throw new Error('她一时没有开口，再试一次。');
+        if (!result.reply) throw fail('chatNoReply');
         persistReceptionChat(sessionState, result.state, character);
         saveReceptionSession(sessionId, sessionState, !!session);
         return {
@@ -1413,10 +1735,10 @@ function nowText(now, timezone) {
         };
       }
       const row = journeyRow(args.journeyId);
-      if (!row) throw new Error('这段旅程找不到了。');
+      if (!row) throw fail('journeyNotFound');
       const state = JSON.parse(row.state_json);
       if (!engine.chatEligible?.(seed(), state, character)) {
-        throw new Error('这个人还不能这样交谈。');
+        throw fail('cannotChat');
       }
       const scene = {
         day: state.day ?? 1,
@@ -1445,8 +1767,8 @@ function nowText(now, timezone) {
       const mark = engine.chatStoryMark(rec);
       const messages = engine.buildChatPrompt(state, seed(), {
         character, kind: 'opening', phaseLabel: scene.phase,
-        gapText: gapText(rec.lastChatAt, now, args.timezone),
-        nowText: nowText(now, args.timezone),
+        gapText: gapText(rec.lastChatAt, now, args.timezone, language()),
+        nowText: nowText(now, args.timezone, language()),
         storyAdvanced: mark !== null && storyMark > mark,
         lastEncounter: lastEncounter(args.journeyId, state, character),
       });
@@ -1455,7 +1777,7 @@ function nowText(now, timezone) {
         kind: 'opening', replyId: randomUUID(), at: now.toISOString(),
         phaseLabel: scene.phase, storyMark,
       });
-      if (!result.reply) throw new Error('她一时没有开口，再试一次。');
+      if (!result.reply) throw fail('chatNoReply');
       db.prepare('UPDATE journeys SET state_json = ?, updated_at = ? WHERE id = ?')
         .run(JSON.stringify(result.state), now.toISOString(), args.journeyId);
       return view(result);
@@ -1464,13 +1786,13 @@ function nowText(now, timezone) {
     async chatTurn(args) {
       const character = String(args.character ?? '').trim();
       const message = String(args.message ?? '').trim();
-      if (!message) throw new Error('说点什么再送出去。');
+      if (!message) throw fail('sayChat');
       if (engine.isChatExcluded?.(seed(), character)) {
-        throw new Error('这个人还不能这样交谈。');
+        throw fail('cannotChat');
       }
       if (args.reception) {
         if (character !== (receptionCfg().character ?? character)) {
-          throw new Error('她还没来到你面前。');
+          throw fail('notYetMet');
         }
         const runReception = async () => {
           const session = receptionSessionRow(args.reception.sessionId);
@@ -1501,8 +1823,8 @@ function nowText(now, timezone) {
           const nowDate = new Date();
           const messages = engine.buildChatPrompt(state, seed(), {
             character, kind: 'reply', message, phaseLabel: scene.phase,
-            gapText: gapText(rec.lastChatAt, nowDate, args.timezone),
-            nowText: nowText(nowDate, args.timezone),
+            gapText: gapText(rec.lastChatAt, nowDate, args.timezone, language()),
+            nowText: nowText(nowDate, args.timezone, language()),
             reception: {
               draft,
               history: Array.isArray(args.reception.history) ? args.reception.history : [],
@@ -1513,7 +1835,7 @@ function nowText(now, timezone) {
           try {
             out = await complete(messages, engine.CHAT_SCHEMA);
           } catch (err) {
-            throw new Error(userFacingError(err));
+            throw Object.assign(new Error(userFacingError(err, language())), { userFacing: true });
           }
           const result = engine.applyChatSettlement(state, character, out, {
             kind: 'reply', guestText: message,
@@ -1523,7 +1845,7 @@ function nowText(now, timezone) {
             sessionTag: sessionId,
           });
           if (!result.reply) {
-            throw new Error('这句话没能递到她面前。点「再说一次」她会接着听，不必重打。');
+            throw fail('chatUndelivered');
           }
           persistReceptionChat(sessionState, result.state, character);
           saveReceptionSession(sessionId, sessionState, !!session);
@@ -1543,10 +1865,10 @@ function nowText(now, timezone) {
       }
       const run = async () => {
         const row = journeyRow(args.journeyId);
-        if (!row) throw new Error('这段旅程找不到了。');
+        if (!row) throw fail('journeyNotFound');
         const state = JSON.parse(row.state_json);
         if (!engine.chatEligible?.(seed(), state, character)) {
-          throw new Error('这个人还不能这样交谈。');
+          throw fail('cannotChat');
         }
         const rec = engine.chatRecord(state, character);
         // Idempotent by turnId: the guest line carries it; a resubmit
@@ -1576,15 +1898,15 @@ function nowText(now, timezone) {
         const now = new Date();
         const messages = engine.buildChatPrompt(state, seed(), {
           character, kind: 'reply', message, phaseLabel: scene.phase,
-          gapText: gapText(rec.lastChatAt, now, args.timezone),
-          nowText: nowText(now, args.timezone),
+          gapText: gapText(rec.lastChatAt, now, args.timezone, language()),
+          nowText: nowText(now, args.timezone, language()),
           lastEncounter: lastEncounter(args.journeyId, state, character),
         });
         let out;
         try {
           out = await complete(messages, engine.CHAT_SCHEMA);
         } catch (err) {
-          throw new Error(userFacingError(err));
+          throw Object.assign(new Error(userFacingError(err, language())), { userFacing: true });
         }
         const result = engine.applyChatSettlement(state, character, out, {
           kind: 'reply', guestText: message,
@@ -1593,7 +1915,7 @@ function nowText(now, timezone) {
           storyMark: state.turn ?? 0,
         });
         if (!result.reply) {
-          throw new Error('这句话没能递到她面前。点「再说一次」她会接着听，不必重打。');
+          throw fail('chatUndelivered');
         }
         db.prepare('UPDATE journeys SET state_json = ?, updated_at = ? WHERE id = ?')
           .run(JSON.stringify(result.state), now.toISOString(), args.journeyId);

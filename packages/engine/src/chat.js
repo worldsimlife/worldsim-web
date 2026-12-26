@@ -18,7 +18,9 @@
 
 import { clamp, roundInt, isNearDuplicate, canonicalName } from './util.js';
 import { memoryVisibleTo, scheduleLine, tierCapLine, visibleArchive } from './tier.js';
+import { residueLines } from './residue.js';
 import { wornOf, carriedOf } from './items.js';
+import { languageOf, outputLanguageDirective } from './language.js';
 
 export const CHAT_EMOTIONS = [
   'neutral', 'happy', 'laugh', 'shy', 'surprised',
@@ -317,6 +319,9 @@ export function buildChatPrompt(state, seed, input) {
             : '- 这次由你先开口：2-3 句，承接眼下的剧情场景与时段，也承接上次交谈与间隔，像重逢时自然说出口的话；说完停在那里，等他回应。'
       : '- 回复 1-3 句，像当面说话一样有来有往；问句或选择摆到他面前时就停在那里，把话头留给他。',
     '- 结算稀疏：好感、印象、承诺、记忆只在交谈真正造成变化时才写；承诺只在人物真正许诺时入账。',
+    ...(outputLanguageDirective(languageOf(seed))
+      ? ['', outputLanguageDirective(languageOf(seed))]
+      : []),
     '',
     '输出 JSON Schema：',
     JSON.stringify(CHAT_SCHEMA),
@@ -414,6 +419,9 @@ export function buildChatPrompt(state, seed, input) {
     lines.push('', '【共同记忆】');
     for (const m of memories) lines.push(`- ${m.text}`);
   }
+  // Past days as residue, same tier gate as the main stage.
+  const rl = residueLines(state, characterName);
+  if (rl.length) lines.push('', ...rl);
 
   // Channel filtering by tier, same rule as archive and memories:
   // third-person narration is the narrator's rendering, not her
@@ -435,7 +443,7 @@ export function buildChatPrompt(state, seed, input) {
   }
 
   const history = rec.messages
-    .filter((m) => c.tier !== '脚本' || m.day === state.day)
+    .filter((m) => !c.tier || c.tier === '觉醒' || c.tier === '变质' || m.day == null || m.day === state.day)
     .slice(-16);
   if (history.length) {
     lines.push('', '【你们之前的交谈】');

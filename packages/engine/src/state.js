@@ -1,8 +1,9 @@
 import {
   TIERS, PRESSURE_LEVELS, DEFENSE_LEVELS, DEVIATION_CARRY,
-  normalizeTier, FALLBACK_OPTIONS,
+  normalizeTier, fallbackOptions,
 } from './constants.js';
 import { asStringArray } from './util.js';
+import { languageOf } from './language.js';
 
 /**
  * Build the initial journey state from a pack seed.
@@ -87,6 +88,9 @@ export function createInitialState(seed, opts = {}) {
     chat: {},
     sceneItems: [],
     memories: [],
+    // Residual memory ledger, keyed by character name (see residue.js);
+    // lives in journey state so fork snapshots carry it.
+    residue: {},
     desireThreads: [],
     // Conflict lines seed from the pack's story architecture (upstream
     // CONFLICTS_SEED); gist stays empty until the line surfaces to the
@@ -111,7 +115,7 @@ export function createInitialState(seed, opts = {}) {
     recentTurns: [],
     interlockLog: {},
     lastInterlockTurn: null,
-    options: [...FALLBACK_OPTIONS.slice(0, 3)],
+    options: [...fallbackOptions(languageOf(seed)).slice(0, 3)],
     lastNarration: '',
   };
 }
@@ -128,6 +132,9 @@ export function createInitialState(seed, opts = {}) {
  */
 export function advanceDay(state, opts = {}) {
   const next = structuredClone(state);
+  // Journeys predating the residue ledger gain an empty one; nothing
+  // is backfilled — residue starts at the next cross-day settlement.
+  if (!next.residue || typeof next.residue !== 'object') next.residue = {};
   next.day = (next.day ?? 1) + 1;
   next.timeOfDay =
     opts.timeOfDay ??
