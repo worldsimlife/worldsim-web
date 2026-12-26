@@ -226,3 +226,365 @@ test('validateAgainstSchema: required, type, enum, array bounds, nullable', () =
   assert.match(validateAgainstSchema([1], { type: 'array', minItems: 3 })[0], /minItems/);
   assert.deepEqual(validateAgainstSchema(null, { type: ['object', 'null'] }), []);
 });
+
+import { createImageProvider } from '../index.js';
+
+test('image: unset or none means no provider, never probed', () => {
+  assert.equal(createImageProvider({}), null);
+  assert.equal(createImageProvider({ IMAGE_PROVIDER: 'none' }), null);
+  assert.throws(() => createImageProvider({ IMAGE_PROVIDER: 'bogus' }), /Unknown IMAGE_PROVIDER/);
+  assert.throws(
+    () => createImageProvider({ IMAGE_PROVIDER: 'openai' }), /IMAGE_MODEL is required/);
+});
+
+test('image: derived from LLM config with only IMAGE_MODEL added', async () => {
+  const calls = [];
+  const fetch = async (url, init) => {
+    calls.push({ url, init });
+    return {
+      ok: true, status: 200,
+      text: async () => JSON.stringify({
+        data: [{ b64_json: Buffer.from('derived-bytes').toString('base64') }],
+      }),
+    };
+  };
+  const provider = createImageProvider({
+    LLM_PROVIDER: 'openai-compatible',
+    LLM_BASE_URL: 'https://api.example.com/v1',
+    LLM_MODEL: 'chat-x',
+    LLM_API_KEY: 'llm-key',
+    IMAGE_MODEL: 'image-x',
+  }, { fetch });
+  assert.equal(provider.provider, 'openai-images');
+  assert.equal(provider.derived, true);
+  const image = await provider.generate('肖像');
+  assert.equal(image.data.toString(), 'derived-bytes');
+  // Same base and same key as the narrative LLM: one config set.
+  assert.equal(calls[0].url, 'https://api.example.com/v1/images/generations');
+  assert.equal(calls[0].init.headers.authorization, 'Bearer llm-key');
+  assert.equal(JSON.parse(calls[0].init.body).model, 'image-x');
+});
+
+test('image: derivation stays silently off without IMAGE_MODEL or image API', () => {
+  const llm = {
+    LLM_PROVIDER: 'openai-compatible',
+    LLM_BASE_URL: 'https://api.openai.com/v1',
+    LLM_MODEL: 'gpt-x',
+    LLM_API_KEY: 'k',
+  };
+  // No IMAGE_MODEL: off, no placeholder, no error.
+  assert.equal(createImageProvider(llm), null);
+  // DeepSeek has no image API: off even with IMAGE_MODEL named.
+  assert.equal(createImageProvider({
+    ...llm, LLM_BASE_URL: 'https://api.deepseek.com/v1',
+    LLM_MODEL: 'deepseek-chat', IMAGE_MODEL: 'image-x',
+  }), null);
+  assert.equal(createImageProvider({
+    LLM_PROVIDER: 'deepseek', LLM_MODEL: 'deepseek-chat',
+    LLM_API_KEY: 'k', IMAGE_MODEL: 'image-x',
+  }), null);
+  // Anthropic / mock narrative: off; explicit opt-out wins too.
+  assert.equal(createImageProvider({
+    LLM_PROVIDER: 'anthropic', LLM_MODEL: 'claude-x',
+    LLM_API_KEY: 'k', IMAGE_MODEL: 'image-x',
+  }), null);
+  assert.equal(createImageProvider({
+    LLM_PROVIDER: 'mock', IMAGE_MODEL: 'image-x',
+  }), null);
+  assert.equal(createImageProvider({ ...llm, IMAGE_MODEL: 'image-x', IMAGE_PROVIDER: 'none' }), null);
+  // Derived but keyless non-local: off instead of a startup error.
+  assert.equal(createImageProvider({
+    LLM_PROVIDER: 'openai-compatible', LLM_MODEL: 'gpt-x', IMAGE_MODEL: 'image-x',
+  }), null);
+});
+
+test('image: IMAGE_* overrides win over derivation and inheritance', async () => {
+  const calls = [];
+  const fetch = async (url, init) => {
+    calls.push({ url, init });
+    return {
+      ok: true, status: 200,
+      text: async () => JSON.stringify({
+        data: [{ b64_json: Buffer.from('x').toString('base64') }],
+      }),
+    };
+  };
+  // Explicit provider + own base/key: LLM config is not inherited.
+  const explicit = createImageProvider({
+    LLM_PROVIDER: 'openai-compatible',
+    LLM_BASE_URL: 'https://api.deepseek.com/v1',
+    LLM_MODEL: 'deepseek-chat',
+    LLM_API_KEY: 'llm-key',
+    IMAGE_PROVIDER: 'openai-images',
+    IMAGE_MODEL: 'image-x',
+    IMAGE_API_KEY: 'image-key',
+  }, { fetch });
+  assert.equal(explicit.derived, false);
+  await explicit.generate('肖像');
+  // DeepSeek host never inherited: image provider default host.
+  assert.equal(calls[0].url, 'https://api.openai.com/v1/images/generations');
+  assert.equal(calls[0].init.headers.authorization, 'Bearer image-key');
+  // Derived mode with IMAGE_BASE_URL/IMAGE_API_KEY overrides.
+  const overridden = createImageProvider({
+    LLM_PROVIDER: 'openai-compatible',
+    LLM_BASE_URL: 'https://api.example.com/v1',
+    LLM_MODEL: 'chat-x',
+    LLM_API_KEY: 'llm-key',
+    IMAGE_MODEL: 'image-x',
+    IMAGE_BASE_URL: 'https://images.example.com/v1',
+    IMAGE_API_KEY: 'image-key',
+  }, { fetch });
+  await overridden.generate('肖像');
+  assert.equal(calls[1].url, 'https://images.example.com/v1/images/generations');
+  assert.equal(calls[1].init.headers.authorization, 'Bearer image-key');
+});
+
+test('image: mock generates a png buffer', async () => {
+  const provider = createImageProvider({ IMAGE_PROVIDER: 'mock' });
+  const image = await provider.generate('肖像');
+  assert.equal(image.mime, 'image/png');
+  assert.ok(Buffer.isBuffer(image.data) && image.data.length > 0);
+});
+
+test('image: openai-compatible posts generations and decodes b64', async () => {
+  const calls = [];
+  const fetch = async (url, init) => {
+    calls.push({ url, init });
+    return {
+      ok: true, status: 200,
+      text: async () => JSON.stringify({
+        data: [{ b64_json: Buffer.from('png-bytes').toString('base64') }],
+      }),
+    };
+  };
+  const provider = createImageProvider(
+    { IMAGE_PROVIDER: 'openai', IMAGE_MODEL: 'gpt-image-2.6-flare', LLM_API_KEY: 'k' },
+    { fetch },
+  );
+  const image = await provider.generate('竖幅肖像');
+  assert.equal(image.data.toString(), 'png-bytes');
+  assert.match(calls[0].url, /\/images\/generations$/);
+  const body = JSON.parse(calls[0].init.body);
+  assert.equal(body.model, 'gpt-image-2.6-flare');
+  assert.equal(body.size, '1024x1536');
+  assert.equal(calls[0].init.headers.authorization, 'Bearer k');
+});
+
+test('image: provider failure throws for the caller to fall back', async () => {
+  const fetch = async () => ({
+    ok: false, status: 500, text: async () => 'boom',
+  });
+  const provider = createImageProvider(
+    { IMAGE_PROVIDER: 'openai-compatible', IMAGE_MODEL: 'm', IMAGE_API_KEY: 'k' },
+    { fetch },
+  );
+  await assert.rejects(() => provider.generate('x'), /HTTP 500/);
+});
+
+test('image: references go through multipart edits with landscape size', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, init });
+    return {
+      ok: true,
+      text: async () => JSON.stringify({
+        data: [{ b64_json: Buffer.from('still-bytes').toString('base64') }],
+      }),
+    };
+  };
+  const provider = createImageProvider(
+    { IMAGE_PROVIDER: 'openai', IMAGE_MODEL: 'gpt-image-2.6-flare', LLM_API_KEY: 'k' },
+    { fetch: fetchImpl },
+  );
+  const image = await provider.generate('横幅剧照', {
+    size: '1536x1024',
+    references: [{ mime: 'image/webp', data: Buffer.from('ref') }],
+  });
+  assert.equal(image.data.toString(), 'still-bytes');
+  assert.match(calls[0].url, /\/images\/edits$/);
+  assert.ok(calls[0].init.body instanceof FormData);
+  assert.equal(calls[0].init.body.get('size'), '1536x1024');
+  assert.equal(calls[0].init.body.getAll('image[]').length, 1);
+});
+
+// --- image protocol adapters (fake fetch; no real provider keys) ---
+
+const jsonRes = (obj, status = 200) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  text: async () => (typeof obj === 'string' ? obj : JSON.stringify(obj)),
+});
+const b64Res = (bytes = 'img-bytes') => jsonRes({
+  data: [{ b64_json: Buffer.from(bytes).toString('base64') }],
+});
+const refOf = (label) => ({ mime: 'image/webp', data: Buffer.from(label) });
+
+test('image: capability descriptor per protocol, aliases keep old configs', () => {
+  const openai = createImageProvider(
+    { IMAGE_PROVIDER: 'openai', IMAGE_MODEL: 'm', IMAGE_API_KEY: 'k' }, { fetch: async () => b64Res() });
+  assert.deepEqual(openai.capabilities,
+    { supportsReferences: true, maxReferences: 4, sizeMode: 'size' });
+  assert.equal(openai.supportsReferences, true, 'top-level mirror for older callers');
+  const compat = createImageProvider(
+    { IMAGE_PROVIDER: 'openai-compatible', IMAGE_MODEL: 'm', IMAGE_API_KEY: 'k' },
+    { fetch: async () => b64Res() });
+  assert.equal(compat.capabilities.maxReferences, 4);
+  const gemini = createImageProvider(
+    { IMAGE_PROVIDER: 'gemini', IMAGE_MODEL: 'm', IMAGE_API_KEY: 'k' },
+    { fetch: async () => b64Res() });
+  assert.equal(gemini.capabilities.sizeMode, 'aspect_ratio');
+  assert.throws(
+    () => createImageProvider(
+      { IMAGE_PROVIDER: 'generations-image', IMAGE_MODEL: 'm', IMAGE_API_KEY: 'k' }),
+    /IMAGE_BASE_URL is required/);
+  assert.throws(
+    () => createImageProvider({
+      IMAGE_PROVIDER: 'openai-images', IMAGE_MODEL: 'm', IMAGE_API_KEY: 'k',
+      IMAGE_EXTRA_BODY: 'not json',
+    }), /IMAGE_EXTRA_BODY must be a JSON object/);
+});
+
+test('image: generations-image sends dataURL references and truncates to cap', async () => {
+  const calls = [];
+  const fetch = async (url, init) => { calls.push({ url, init }); return b64Res('ark'); };
+  const provider = createImageProvider({
+    IMAGE_PROVIDER: 'generations-image', IMAGE_MODEL: 'doubao-seedream-x',
+    IMAGE_BASE_URL: 'https://ark.example/api/v3', IMAGE_API_KEY: 'k',
+    IMAGE_EXTRA_BODY: JSON.stringify({ watermark: false }),
+  }, { fetch });
+  const image = await provider.generate('横幅剧照', {
+    size: '1536x1024',
+    references: [refOf('cast-1'), refOf('cast-2'), refOf('cast-3'), refOf('scene')],
+  });
+  assert.equal(image.data.toString(), 'ark');
+  assert.match(calls[0].url, /\/images\/generations$/);
+  const body = JSON.parse(calls[0].init.body);
+  assert.equal(body.size, '1536x1024');
+  assert.equal(body.watermark, false, 'IMAGE_EXTRA_BODY merged');
+  assert.equal(body.image.length, 3, 'truncated to maxReferences, cast order kept');
+  assert.match(body.image[0], /^data:image\/webp;base64,/);
+  assert.equal(Buffer.from(body.image[0].split(',')[1], 'base64').toString(), 'cast-1');
+  // Text-only: no image field at all.
+  await provider.generate('肖像');
+  assert.ok(!('image' in JSON.parse(calls[1].init.body)));
+});
+
+test('image: IMAGE_MAX_REFERENCES overrides the protocol cap', async () => {
+  const calls = [];
+  const fetch = async (url, init) => { calls.push({ url, init }); return b64Res(); };
+  const provider = createImageProvider({
+    IMAGE_PROVIDER: 'generations-image', IMAGE_MODEL: 'm',
+    IMAGE_BASE_URL: 'https://ark.example/api/v3', IMAGE_API_KEY: 'k',
+    IMAGE_MAX_REFERENCES: '10',
+  }, { fetch });
+  assert.equal(provider.capabilities.maxReferences, 10);
+  await provider.generate('x', { references: [refOf('a'), refOf('b'), refOf('c'), refOf('d')] });
+  assert.equal(JSON.parse(calls[0].init.body).image.length, 4);
+});
+
+test('image: siliconflow uses images[{url}] + image_size, reads images[].url', async () => {
+  const calls = [];
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+  const fetch = async (url, init) => {
+    calls.push({ url, init });
+    if (url.startsWith('https://cdn.example/')) {
+      return {
+        ok: true, status: 200,
+        headers: { get: () => 'image/png' }, // mislabelled on purpose
+        arrayBuffer: async () => jpeg,
+      };
+    }
+    return jsonRes({ images: [{ url: 'https://cdn.example/out.jpg' }] });
+  };
+  const provider = createImageProvider(
+    { IMAGE_PROVIDER: 'siliconflow', IMAGE_MODEL: 'Qwen/Qwen-Image-Edit', IMAGE_API_KEY: 'k' },
+    { fetch });
+  assert.equal(provider.capabilities.sizeMode, 'image_size');
+  const image = await provider.generate('横幅剧照', {
+    size: '1536x1024', references: [refOf('cast'), refOf('scene')],
+  });
+  assert.match(calls[0].url, /^https:\/\/api\.siliconflow\.cn\/v1\/images\/generations$/);
+  const body = JSON.parse(calls[0].init.body);
+  assert.equal(body.image_size, '1536x1024');
+  assert.equal(body.images.length, 1, 'siliconflow cap is one reference by default');
+  assert.match(body.images[0].url, /^data:image\/webp;base64,/);
+  assert.equal(image.mime, 'image/jpeg', 'mime from actual bytes, not the header');
+  assert.ok(image.data.equals(jpeg));
+});
+
+test('image: gemini interactions blocks, api-key header, aspect ratio', async () => {
+  const calls = [];
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9]);
+  const fetch = async (url, init) => {
+    calls.push({ url, init });
+    return jsonRes({
+      outputs: [
+        { type: 'text', text: 'here' },
+        { type: 'image', mime_type: 'image/png', data: png.toString('base64') },
+      ],
+    });
+  };
+  const provider = createImageProvider(
+    { IMAGE_PROVIDER: 'gemini', IMAGE_MODEL: 'gemini-image-x', IMAGE_API_KEY: 'gk' },
+    { fetch });
+  const image = await provider.generate('横幅剧照', {
+    size: '1536x1024', references: [refOf('cast')],
+  });
+  assert.match(calls[0].url, /generativelanguage\.googleapis\.com\/v1beta\/interactions$/);
+  assert.equal(calls[0].init.headers['x-goog-api-key'], 'gk');
+  assert.ok(!calls[0].init.headers.authorization, 'no bearer header for gemini');
+  const body = JSON.parse(calls[0].init.body);
+  assert.deepEqual(body.input[0], { type: 'text', text: '横幅剧照' });
+  assert.equal(body.input[1].type, 'image');
+  assert.equal(body.input[1].mime_type, 'image/webp');
+  assert.equal(Buffer.from(body.input[1].data, 'base64').toString(), 'cast');
+  assert.equal(body.response_format.aspect_ratio, '3:2', '1536x1024 translated');
+  assert.equal(image.mime, 'image/png');
+  assert.ok(image.data.equals(png));
+  // Vertical portrait size translates the other way.
+  await provider.generate('竖幅肖像');
+  assert.equal(JSON.parse(calls[1].init.body).response_format.aspect_ratio, '2:3');
+});
+
+test('image: reference rejection falls back text-only with a log; other errors throw', async () => {
+  for (const status of [400, 404, 405, 422]) {
+    const calls = [];
+    const logs = [];
+    const fetch = async (url, init) => {
+      calls.push({ url, init });
+      return calls.length === 1 ? jsonRes('no refs here', status) : b64Res('text-only');
+    };
+    const provider = createImageProvider(
+      { IMAGE_PROVIDER: 'openai-images', IMAGE_MODEL: 'm', IMAGE_API_KEY: 'k' },
+      { fetch, log: (m) => logs.push(m) });
+    const image = await provider.generate('剧照', { references: [refOf('cast')] });
+    assert.equal(image.data.toString(), 'text-only', `HTTP ${status} falls back`);
+    assert.equal(calls.length, 2);
+    assert.match(calls[0].url, /\/images\/edits$/);
+    assert.match(calls[1].url, /\/images\/generations$/);
+    assert.equal(logs.length, 1, 'fallback is logged server-side');
+    assert.match(logs[0], new RegExp(`HTTP ${status}`));
+  }
+  for (const status of [401, 429, 500]) {
+    let count = 0;
+    const fetch = async () => { count += 1; return jsonRes('boom', status); };
+    const provider = createImageProvider(
+      { IMAGE_PROVIDER: 'openai-images', IMAGE_MODEL: 'm', IMAGE_API_KEY: 'k' },
+      { fetch, log: () => {} });
+    await assert.rejects(
+      () => provider.generate('剧照', { references: [refOf('cast')] }),
+      new RegExp(`HTTP ${status}`));
+    assert.equal(count, 1, `HTTP ${status} must not silently drop references`);
+  }
+});
+
+test('image: b64 mime is sniffed from bytes, url responses normalized', async () => {
+  const webp = Buffer.concat([
+    Buffer.from('RIFF'), Buffer.from([4, 0, 0, 0]), Buffer.from('WEBPxx'),
+  ]);
+  const fetch = async () => jsonRes({ data: [{ b64_json: webp.toString('base64') }] });
+  const provider = createImageProvider(
+    { IMAGE_PROVIDER: 'openai-images', IMAGE_MODEL: 'm', IMAGE_API_KEY: 'k' }, { fetch });
+  const image = await provider.generate('x');
+  assert.equal(image.mime, 'image/webp');
+});

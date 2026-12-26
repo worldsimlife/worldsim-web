@@ -87,7 +87,27 @@ export interface ChatUi {
 /** 按实际聊天对象解析配置：该角色的覆盖层盖在默认层上，
  *  文案里的 {name} 换成她的名字。 */
 export function chatUiFor(chat: ChatUi, character: string): ChatUi {
-  const resolved: ChatUi = { ...chat, ...chat.characters?.[character], character };
+  const override = chat.characters?.[character];
+  const resolved: ChatUi = { ...chat, ...override, character };
+  if (!override && character !== chat.character) {
+    // No preset presentation for this character: never inherit the
+    // default character's face, accent or gendered copy. The default
+    // typographic layer (plus a generated baseline portrait when the
+    // server offers one) is her presentation.
+    resolved.expressions = {};
+    resolved.closedEyes = null;
+    resolved.accent = undefined;
+    resolved.onAccent = undefined;
+    resolved.backdrop = undefined;
+    resolved.displayName = undefined;
+    resolved.framing = undefined;
+    resolved.alt = character;
+    resolved.inputPlaceholder = "说点什么…";
+    resolved.inputWaitingPlaceholder = "对方在想…";
+    resolved.waitingLine = "对方在想";
+    resolved.stopLabel = "让对方停一下";
+    resolved.openingFallback = "对方看着你，等你先开口。";
+  }
   const fill = (s: string) =>
     s.replaceAll("{name}", resolved.displayName ?? character);
   return {
@@ -167,9 +187,10 @@ export interface PackUi {
     brightFade: string; brightInk: string; brightMuted: string;
     darkInk: string; darkMuted: string;
   };
-  /** Close-up character chat; null when the pack ships no expression
-   *  assets (malena) — the entry simply does not appear. */
-  chat: ChatUi | null;
+  /** Close-up character chat. Universal: anyone met can be chatted
+   *  with; packs only override presentation for preset characters.
+   *  mergePackUi always fills this (neutral default when unconfigured). */
+  chat: ChatUi;
 }
 
 const vars = (
@@ -261,7 +282,26 @@ export const NEUTRAL_PACK_UI: PackUi = {
     brightFade: "#f4efe4", brightInk: "#26221c", brightMuted: "#7a6a4f",
     darkInk: "#f3ead8", darkMuted: "#d8c690",
   },
-  chat: null,
+  chat: {
+    character: "",
+    entryLabel: "和 {name} 聊聊",
+    shortLabel: "聊聊",
+    backLabel: "← 回到故事",
+    historyLabel: "交谈记录",
+    inputLabel: "对 {name} 说",
+    inputPlaceholder: "说点什么…",
+    inputWaitingPlaceholder: "对方在想…",
+    sendLabel: "发送",
+    stopLabel: "让对方停一下",
+    waitingLine: "对方在想",
+    emptyInputError: "说点什么再送出去。",
+    turnError: "这句话没能递到对方面前。点「再说一次」对方会接着听，不必重打。",
+    retryLabel: "再说一次",
+    openingFallback: "对方看着你，等你先开口。",
+    expressions: {},
+    closedEyes: null,
+    alt: "",
+  },
 };
 
 function isObject(v: unknown): v is Record<string, unknown> {

@@ -13,4 +13,7 @@ export { buildReceptionPrompt, RECEPTION_SCHEMA } from './src/reception.js';
 export {
   CHAT_EMOTIONS, CHAT_SCHEMA, buildChatPrompt, applyChatSettlement,
   chatCharacters, chatConfigFor, chatRecord, chatOpeningDue, chatStoryMark,
+  chatExcludedNames, isChatExcluded, hasMetCharacter, chatEligible,
+  chatHasPresetPortrait, chatPortraitPrompt,
 } from './src/chat.js';
+export { stillOffer, stillCast, stillPrompt } from './src/stills.js';

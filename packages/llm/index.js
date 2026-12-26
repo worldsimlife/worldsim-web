@@ -3,6 +3,7 @@ import { mockComplete } from './src/mock.js';
 import { createAnthropicAdapter } from './src/anthropic.js';
 
 export { validateAgainstSchema };
+export { createImageProvider } from './src/image.js';
 
 /**
  * Create an LLM adapter from environment-style config.

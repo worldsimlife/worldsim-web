@@ -4,7 +4,12 @@
 // 露平坦底色带。逐句回复、表情随句切换、磨砂
 // 玻璃累积气泡、局部形变小动作与眨眼——与独立角色聊天空间同一
 // 套呈现，只是这里的她就是旅程里的同一个人，账本也同一份。
-// pack 没有表情素材时 ui.chat 为 null，入口根本不出现。
+// 通用聊天：见过面的人都能聊。配了表情套的用近景；没配的最底层
+// 是默认排版层（时段氛围渐变 + 名字大字 + 身份一行），服务端若
+// 配了文生图，首次打开生成一张基准图淡入覆盖默认层，生成中与
+// 失败都不阻塞交谈。没有表情套的界面另有一行表情文字随逐句
+// emotion 变化（基准图覆盖时也显示），有表情套的不加——脸本身
+// 在演。
 // 两个入口、同一位她：旅程中绑 journeyId；接待中（尚未登车）绑
 // reception 会话——接待对话与草稿喂给她，聊天结算的承诺/印象/记忆
 // 随登车带入旅程，回到接待她也记得近距离说过的话。
@@ -14,7 +19,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
-import { chatUiFor, scopedStorageKey, type ChatUi, type PackUi } from "./pack-ui";
+import { chatUiFor, resolveSceneTheme, scopedStorageKey, type ChatUi, type PackUi } from "./pack-ui";
 import { packAssetUrl } from "./pack-assets";
 
 const FIELDS = actionFields<typeof Actions>();
@@ -29,10 +34,32 @@ const EMOTIONS = [
 ] as const;
 type Emotion = (typeof EMOTIONS)[number];
 
-const REST_AFTER = 2_500; // 末句表情停留约 2.5s 再淡回平静
-// 表情交叉淡化统一约 800ms（原回落平静的节奏）：逐句切换也用
-// 同一套平滑过渡，不再快切；每句停留至少 1.1s，淡化走得完。
+// 无表情套时的表情文字：逐句 emotion 映射成一句克制的神态描写，
+// 性别中性、不带人名。neutral 不出字——末句停留后随回落一起
+// 淡掉，界面回到安静。
+const EMOTION_LINES: Record<Emotion, string> = {
+  neutral: "",
+  happy: "眼里有了笑意",
+  laugh: "笑出了声",
+  shy: "羞赧地垂下眼",
+  surprised: "明显吃了一惊",
+  sad: "神色黯了下来",
+  angry: "脸色沉了下来",
+  thinking: "像在掂量什么",
+  troubled: "眉头微微皱起",
+  sleepy: "眼皮有些发沉",
+};
+
+const REST_AFTER = 2_500; // 末句表情停留约 2.5s 再切回平静（同样只渐变）
+// 表情切换 = 纯平滑渐变：图在约 800ms 里交叉淡化（逐句、
+// thinking 与回落平静统一），不伴随眨眼——眨眼叠上去脸上
+// 变化太大反而乱。眨眼只留安静待机：自然时长约 340ms
+// （约 90ms 闭合、全闭停约 90ms、约 160ms 睁开）、6–10 秒
+// 一次、只在平静待机时（见 ChatPerson）。
 const EXPRESSION_FADE = 800;
+const BLINK_CLOSE = 90;
+const BLINK_HOLD = 90;
+const BLINK_OPEN = 160;
 const REPLAY_MIN_GAP = 3 * 60_000; // 离开不足约 3 分钟再进不重播
 
 function readingTime(text: string): number {
@@ -181,7 +208,7 @@ export function ChatView({
       onSessionId?.(id);
     }
   };
-  const chat = chatUiFor(ui.chat as ChatUi, character ?? (ui.chat as ChatUi).character);
+  const chat = chatUiFor(ui.chat, character ?? ui.chat.character);
   const titleColor = useTitleColor(packAssetUrl(packId, chat.expressions.neutral));
   // 深色近景（Clementine/Maeve 的酒馆暗光）前，暖白玻璃会变成
   // 一块灰雾、深字压在亮皮肤上读不清；这类图改用深色玻璃配奶油字，
@@ -223,6 +250,13 @@ export function ChatView({
   const [error, setError] = useState("");
   const [failed, setFailed] = useState<{ message: string; turnId: string } | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [portraitUrl, setPortraitUrl] = useState<string | null>(null);
+  // 基准图不再打开就自动生成：默认层上低调占位，点了才生成；
+  // 不支持生图的部署服务端回 none，占位不出现。
+  const [portraitOffer, setPortraitOffer] = useState(false);
+  const [portraitBusy, setPortraitBusy] = useState(false);
+  const [identity, setIdentity] = useState("");
+  const [present, setPresent] = useState(true);
   const runRef = useRef(0);
   const currentSegmentsRef = useRef<Segment[]>([]);
   const restTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -315,6 +349,15 @@ export function ChatView({
         noteSessionId(data.sessionId);
         setMessages(data.messages);
         setScene(data.scene);
+        setIdentity(data.identity ?? "");
+        setPresent(data.present ?? true);
+        // 基准图：已有缓存直接覆盖默认层；pending 只亮出占位
+        // 提示，用户点了才生成（见 generatePortrait）。
+        if (data.portrait?.status === "ready" && data.portrait.dataUrl) {
+          setPortraitUrl(data.portrait.dataUrl);
+        } else if (data.portrait?.status === "pending" && journeyId) {
+          setPortraitOffer(true);
+        }
         if (journeyId) {
           void queryClient.invalidateQueries({ queryKey: ["journey", journeyId] });
         }
@@ -435,7 +478,7 @@ export function ChatView({
   const expressionUrl = (e: Emotion) => packAssetUrl(packId, chat.expressions[e]);
   const busy = mood === "waiting" || send.isPending;
   // 点缀色取角色的标志色（Angela 是砖红唇），发送圆钮与用户气泡同色。
-  const accent = chat.accent ?? "#a35d2a";
+  const accent = chat.accent ?? ui.threshold.palette.line;
   const onAccent = chat.onAccent ?? "#fff8ec";
   const hasDraft = text.trim() !== "";
   // 她说话时输入框空着，圆钮是停止；打了字就变回发送。
@@ -450,6 +493,61 @@ export function ChatView({
       // 不叠场景虚化层，边缘也不羽化成一圈光晕。
       style={{ background: chat.backdrop ?? "linear-gradient(180deg, #b9b3a7, #c9c3b6 45%, #ddd6c9)" }}
     >
+      {/* 最底层：默认排版层。有形象图（预设表情套或生成基准图）
+          时被覆盖；图加载失败露回这一层，不白屏。 */}
+      <ChatDefaultLayer
+        ui={ui}
+        chat={chat}
+        scene={scene}
+        identity={identity}
+        present={present}
+      />
+      {portraitOffer && !portraitUrl && journeyId && (
+        <div className="absolute inset-x-0 top-[38svh] z-10 flex flex-col items-center px-8">
+          {/* 表情文字在默认层里、占位按钮上方一行，与名字/身份行
+              同属人物呈现，不再贴气泡。槽高固定，字来去不顶按钮。 */}
+          {Object.keys(chat.expressions ?? {}).length === 0 && (
+            <div className="mb-3 w-full">
+              <EmotionLine
+                emotion={emotion}
+                overPortrait={false}
+                dimColor={(resolveSceneTheme(ui, scene.location, scene.phase).vars as Record<string, string>)["--dim"]}
+              />
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={portraitBusy}
+            onClick={() => {
+              setPortraitBusy(true);
+              void api.chatPortrait({ journeyId, character: chat.character })
+                .then((p) => {
+                  if (p?.status === "ready" && p.dataUrl) {
+                    setPortraitUrl(p.dataUrl);
+                    setPortraitOffer(false);
+                  }
+                })
+                .catch(() => { /* 占位留着，可再点 */ })
+                .finally(() => setPortraitBusy(false));
+            }}
+            className="rounded-full border border-dashed border-[#f5ecdc]/40 bg-black/25 px-5 py-2 font-serif text-[13px] text-[#f5ecdc]/85 backdrop-blur transition-colors hover:bg-black/40 hover:text-[#f5ecdc] disabled:opacity-70"
+          >
+            {portraitBusy ? (
+              <span className="pulse-dot">正在生成基准图…</span>
+            ) : (
+              "生成一张基准图"
+            )}
+          </button>
+        </div>
+      )}
+      {portraitUrl && (
+        <img
+          src={portraitUrl}
+          alt={chat.alt}
+          onError={() => setPortraitUrl(null)}
+          className="portrait-fade absolute inset-0 h-full w-full object-cover object-top"
+        />
+      )}
       {/* 前景：近景特写 */}
       <ChatPerson
         chat={chat}
@@ -489,6 +587,18 @@ export function ChatView({
             太高了），槽高足够整段完整显示，只有极长回复才在
             气泡内平滑滚动；短回复贴着输入框，不在中间留一截空。 */}
         <div className="min-h-[34svh] flex-1" />
+
+        {/* 表情文字槽（气泡上方）：只在基准图已覆盖、或没有生成
+            占位时用；默认层带占位按钮时表情文字在按钮上方
+            （见上方占位块），这里不重复。有表情套时整槽不存在。 */}
+        {Object.keys(chat.expressions ?? {}).length === 0 &&
+          !(portraitOffer && !portraitUrl && journeyId) && (
+          <EmotionLine
+            emotion={emotion}
+            overPortrait={!!portraitUrl}
+            dimColor={(resolveSceneTheme(ui, scene.location, scene.phase).vars as Record<string, string>)["--dim"]}
+          />
+        )}
 
         <div className="mx-auto w-full max-w-2xl px-5 pb-safe sm:px-8">
           <div className="flex h-[27svh] items-end">
@@ -700,11 +810,126 @@ export function ChatView({
   );
 }
 
+/* 表情文字：当前一句淡入、上一句淡出，交叉约 800ms，与表情图
+   切换同一节奏。基准图覆盖默认层时字压在图上，改奶油字加柔影
+   保证可读；在默认层上用时段主题的次级字色。 */
+function EmotionLine({
+  emotion,
+  overPortrait,
+  dimColor,
+}: {
+  emotion: Emotion;
+  overPortrait: boolean;
+  dimColor?: string;
+}) {
+  const [shown, setShown] = useState<{ cur: Emotion; prev: Emotion | null }>({
+    cur: emotion, prev: null,
+  });
+  useEffect(() => {
+    setShown((s) => (s.cur === emotion ? s : { cur: emotion, prev: s.cur }));
+  }, [emotion]);
+  const line = (e: Emotion, cls: string) => {
+    const text = EMOTION_LINES[e];
+    if (!text) return null;
+    return (
+      <p
+        key={`${e}-${cls}`}
+        className={`${cls} absolute inset-x-0 text-center font-serif text-sm tracking-[0.3em]`}
+        style={{
+          color: overPortrait ? "#f8f1e2" : (dimColor ?? "#8a7a63"),
+          textShadow: overPortrait ? "0 1px 10px rgba(30,20,12,0.55)" : undefined,
+        }}
+      >
+        {text}
+      </p>
+    );
+  };
+  return (
+    <div className="relative mx-auto h-7 w-full max-w-2xl shrink-0" aria-hidden="true">
+      {shown.prev && line(shown.prev, "emotion-line-out")}
+      {line(shown.cur, "emotion-line-in")}
+    </div>
+  );
+}
+
+/* ================= 默认排版层 =================
+   无预设形象时的完整画面：pack 时段氛围渐变打底，角色名字衬线
+   大字占上半部（海报字），名字下一行身份或状态。不是缺图占位，
+   是另一种呈现；有图时图盖在它上面。 */
+
+function ChatDefaultLayer({
+  ui,
+  chat,
+  scene,
+  identity,
+  present,
+}: {
+  ui: PackUi;
+  chat: ChatUi;
+  scene: { day: number; phase: string; location: string; sceneTitle: string };
+  identity: string;
+  present: boolean;
+}) {
+  const theme = resolveSceneTheme(ui, scene.location, scene.phase);
+  const vars = theme.vars as Record<string, string>;
+  const name = chat.displayName ?? chat.character;
+  const subline = present
+    ? identity
+    : identity
+      ? `${identity} · 不在身边`
+      : "不在身边 · 远程私聊";
+  return (
+    <div
+      className="absolute inset-0 overflow-hidden"
+      aria-hidden="true"
+      style={{
+        background: chat.backdrop ??
+          `linear-gradient(180deg, ${vars["--surface-2"]} 0%, ${vars["--bg"]} 55%, ${vars["--surface"]} 100%)`,
+      }}
+    >
+      <div
+        className="absolute inset-0"
+        style={{
+          background: `radial-gradient(ellipse 90% 55% at 50% 30%, ${vars["--accent"]}26, transparent 70%)`,
+        }}
+      />
+      <div className="relative flex h-full flex-col items-center px-8 pt-[16svh] text-center">
+        <p
+          className="font-serif font-black leading-[1.15] tracking-wide [overflow-wrap:anywhere]"
+          style={{
+            color: vars["--text"],
+            opacity: 0.88,
+            fontSize: "clamp(42px, 12vw, 76px)",
+            textShadow: theme.bright
+              ? "0 1px 0 rgba(255,255,255,0.35)"
+              : "0 2px 18px rgba(0,0,0,0.35)",
+          }}
+        >
+          {name}
+        </p>
+        {subline && (
+          <p
+            className="mt-4 max-w-md font-serif text-sm leading-relaxed tracking-widest"
+            style={{ color: vars["--dim"] }}
+          >
+            {subline}
+          </p>
+        )}
+        <div
+          className="mt-6 h-px w-16"
+          style={{ background: vars["--accent"], opacity: 0.55 }}
+        />
+      </div>
+    </div>
+  );
+}
+
 /* ================= 近景人物层 =================
    WebGL 位移场局部形变：呼吸时肩颈微升、头带延迟轻晃、裙身滞后，
    位移 1-2px 量级，相位连续无循环接缝；眨眼用闭眼帧的眼部区域
-   羽化叠加；表情切换在 shader 里交叉淡化（逐句与回落平静统一
-   约 800ms 平滑过渡）；近景图按人脸锚点对齐旧方形构图——
+   羽化叠加；表情切换在 shader 里纯交叉淡化（逐句、thinking
+   与回落平静统一约 800ms，不伴随眨眼）；
+   近景图按人脸锚点对齐旧方形构图——
    眼睛落点与气泡相对位置不变，衣裙自然向下续到气泡与输入框
    之后；素材比例走 framing.aspect（Angela 竖图 1088×2368、
    玛莲娜半身图 1010×1177 都按真实比例，绝不拉伸），图外区域
@@ -838,6 +1063,10 @@ function ChatPerson({
   const [glActive, setGlActive] = useState(false);
   const propsRef = useRef({ emotion, speaking, idle });
   propsRef.current = { emotion, speaking, idle };
+  // 表情切换 = 800ms 纯平滑渐变，不伴随眨眼。fadeRef 记
+  // 进行中的渐变：base 是当前画面实际的混合（至多三张带权重，
+  // 中途改目标就把这一刻的混合折成新 base，不跳变），to 是
+  // 目标脸。
   const fadeRef = useRef<{
     base: { emotion: Emotion; weight: number }[];
     to: Emotion; start: number; dur: number;
@@ -848,12 +1077,12 @@ function ChatPerson({
     if (prev.to === emotion) return;
     const now = performance.now();
     const t = Math.min(1, Math.max(0, (now - prev.start) / prev.dur));
-    const s = t * t * (3 - 2 * t);
+    const sm = t * t * (3 - 2 * t);
     const weights = new Map<Emotion, number>();
     for (const b of prev.base) {
-      weights.set(b.emotion, (weights.get(b.emotion) ?? 0) + b.weight * (1 - s));
+      weights.set(b.emotion, (weights.get(b.emotion) ?? 0) + b.weight * (1 - sm));
     }
-    weights.set(prev.to, (weights.get(prev.to) ?? 0) + s);
+    weights.set(prev.to, (weights.get(prev.to) ?? 0) + sm);
     const kept = [...weights.entries()]
       .filter(([, w]) => w > 0.001)
       .sort((a, b) => b[1] - a[1])
@@ -864,6 +1093,30 @@ function ChatPerson({
       to: emotion, start: now, dur: EXPRESSION_FADE,
     };
   }, [emotion]);
+
+  // 静态回退（无 WebGL）走同一套：新表情图 CSS 交叉淡化
+  // 800ms，不伴随眨眼；减少动效时直接换图（expr-fade 在
+  // theme.css 里对减少动效关掉）。
+
+  // 十一张图提前解码：渐变开始时新脸必须已经就绪，
+  // 静态回退与减少动效的直接换图也靠它不闪白。
+  useEffect(() => {
+    for (const e of EMOTIONS) {
+      const url = expressionUrl(e);
+      if (url) {
+        const img = new Image();
+        img.src = url;
+        img.decode?.().catch(() => { /* 加载兜底 */ });
+      }
+    }
+    const closed = packAssetUrl(packId, chat.closedEyes);
+    if (closed) {
+      const img = new Image();
+      img.src = closed;
+      img.decode?.().catch(() => { /* 加载兜底 */ });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -979,10 +1232,11 @@ function ChatPerson({
       if (t < 0) return 0;
       // 整次约 340ms：闭合与睁开都放缓，全闭多停一拍——240ms
       // 的利落眨法在她脸上像闪一下，沉静些更配她的气质。
-      const CLOSE = 90, HOLD = 90, OPEN = 160;
-      if (t < CLOSE) return t / CLOSE;
-      if (t < CLOSE + HOLD) return 1;
-      if (t < CLOSE + HOLD + OPEN) return 1 - (t - CLOSE - HOLD) / OPEN;
+      if (t < BLINK_CLOSE) return t / BLINK_CLOSE;
+      if (t < BLINK_CLOSE + BLINK_HOLD) return 1;
+      if (t < BLINK_CLOSE + BLINK_HOLD + BLINK_OPEN) {
+        return 1 - (t - BLINK_CLOSE - BLINK_HOLD) / BLINK_OPEN;
+      }
       blinkStart = -1;
       if (doubleBlink) {
         doubleBlink = false;
@@ -997,13 +1251,15 @@ function ChatPerson({
       last = now;
       const { emotion: emo, speaking: spk, idle: isIdle } = propsRef.current;
       const fade = fadeRef.current;
-      // 纹理没到齐不冻结画面：目标表情还没加载完时暂停淡化
-      // 时钟、继续画当前混合（呼吸眨眼照常），到了再从头淡，
-      // 不先冻住再跳。闭眼帧没到只是暂时不眨。
+      // 纹理没到齐不冻结画面：目标表情还没加载完时暂停渐变
+      // 的时钟、继续画当前混合（呼吸照常），到了再走，不先
+      // 冻住再跳。闭眼帧没到只是暂时不眨。
       const texNeutral = textures.get("neutral");
       if (!texNeutral) return;
       const texToReal = textures.get(fade.to);
-      if (!texToReal) fade.start += dt * 1000;
+      if (!texToReal) {
+        fade.start += dt * 1000;
+      }
       const baseTex = [0, 1, 2].map((i) => {
         const entry = fade.base[i];
         return entry ? (textures.get(entry.emotion) ?? texNeutral) : texNeutral;
@@ -1020,13 +1276,15 @@ function ChatPerson({
       breathPhase += (dt * Math.PI * 2) / period;
       swayPhase += (dt * Math.PI * 2) / 8.4;
 
-      // 眨眼只在正常待机时做：平静表情、淡化已完成、不在逐句
-      // 播放也不在等回复。闭眼帧是按中性帧做的，叠在其它表情
-      // 或淡化途中必然不匹配。非待机期间取消进行中的眨眼，并把
-      // 下一次一直顺延——回落平静后重新计 6–10 秒再眨，不在
-      // 刚回平静的瞬间立刻眨。
+      // 眨眼只在安静待机：平静表情、渐变已完成且 idle 时，
+      // 6–10 秒一次、整次约 340ms。表情切换（逐句、thinking、
+      // 停留后回落平静）只走 800ms 渐变，不伴随眨眼；不在
+      // 待机条件时取消进行中的眨眼并重置计时，回到平静待机
+      // 后重新起算，不紧接着补眨一次。
+      let blink = 0;
       const fadeDone = now - fade.start >= fade.dur;
-      const canBlink = isIdle && emo === "neutral" && fade.to === "neutral" && fadeDone;
+      const canBlink =
+        isIdle && emo === "neutral" && fade.to === "neutral" && fadeDone;
       if (!canBlink) {
         blinkStart = -1;
         doubleBlink = false;
@@ -1036,7 +1294,7 @@ function ChatPerson({
         doubleBlink = Math.random() < 0.06;
         nextBlinkAt = now + 6000 + Math.random() * 4000;
       }
-      const blink = blinkValue(now);
+      blink = blinkValue(now);
 
       // 近景图位置：以旧方形构图为基准对齐人脸——旧图宽
       // min(122vw, 88svh)、顶边下移 7% 视口高，头发占图宽 50.1%、
@@ -1135,8 +1393,8 @@ function ChatPerson({
       )}
       {staticUrl && !glActive && (
         <>
-          {/* 平静帧垫底，当前表情叠上交叉淡化（逐句与回落统一
-              800ms，与 shader 里同一节奏），不硬切。 */}
+          {/* 平静帧垫底，当前表情叠上交叉淡化（逐句、thinking
+              与回落统一 800ms，与 shader 同一节奏，不眨眼）。 */}
           {neutralUrl && emotion !== "neutral" && (
             <img
               src={neutralUrl}

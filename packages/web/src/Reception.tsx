@@ -498,16 +498,14 @@ export function ReceptionView({
           </button>
           <p className="hidden text-[11px] tracking-[0.35em] text-[var(--rc-dim)] sm:block">{rc.wordmark}</p>
           <span className="flex shrink-0 items-center gap-4">
-            {ui.chat && (
-              <button
+            <button
                 type="button"
                 onClick={() => setChatOpen(true)}
                 disabled={waiting || board.isPending}
                 className="rounded-full border border-[var(--rc-border)] px-4 py-1.5 text-sm transition-colors hover:border-[var(--rc-accent)] hover:text-[var(--rc-accent)] disabled:opacity-50"
               >
                 {ui.chat.shortLabel}
-              </button>
-            )}
+            </button>
             {confirmRestart ? (
               <span className="flex shrink-0 items-center gap-3 text-sm">
                 <span className="text-[var(--rc-dim)]">这次接待作废？</span>
@@ -677,7 +675,7 @@ export function ReceptionView({
 
       {/* 接待中的近景聊天：同一位她，绑接待会话——她记得刚才接待
           里说的话，聊出的承诺/印象/记忆登车带入旅程。 */}
-      {chatOpen && ui.chat && (
+      {chatOpen && (
         <ChatView
           ui={ui}
           packId={packId}

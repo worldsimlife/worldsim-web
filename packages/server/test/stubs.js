@@ -1,5 +1,8 @@
 // Minimal contract stubs, used ONLY when the real packages/engine,
 // packages/llm or packs/westworld are not present yet (parallel development).
+// stubSeed is written to disk as a legacy seed.json (archive sections plus
+// a copied .pack section); loadSeed assembly must let the pack.json /
+// theme.json bodies written beside it win over that copy.
 // They implement the agreed interfaces just enough to exercise server logic:
 // persistence, visible-layer filtering, saves, pending idempotency/recovery.
 // The stub projection deliberately leaks engine fields so the smoke test

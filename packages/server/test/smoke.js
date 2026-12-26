@@ -69,7 +69,7 @@ async function main() {
   if (haveReal) {
     console.log('[smoke] using REAL engine + llm (LLM_PROVIDER=mock) + packs/westworld');
     appOptions = {
-      env: { ...process.env, LLM_PROVIDER: 'mock', DATA_DIR: dataDir },
+      env: { ...process.env, LLM_PROVIDER: 'mock', IMAGE_PROVIDER: 'mock', DATA_DIR: dataDir },
       dataDir,
     };
   } else {
@@ -236,6 +236,20 @@ async function main() {
     const detail = boarded.json?.result;
     check('ui startJourney boards onto the train', boarded.status === 200 && detail.turns.length === 1 && detail.turns[0].idx === 0 && detail.journey.guestName === '测试客', boarded.text);
     assertNoEngineLeak('ui detail', detail);
+    if (haveReal) {
+      // Retired identity alias resolves through pack config
+      // (reception.identityAliases) to the canonical template + label.
+      const aliasBoarded = await act('startJourney', {
+        guestName: '别名客', hat: 'black', identity: 'bounty-hunter', outfit: '',
+        gear: [], gearExcluded: [], desireThreads: [],
+      });
+      const aliasDetail = aliasBoarded.json?.result;
+      check('ui startJourney resolves identity alias to canonical template',
+        aliasBoarded.status === 200
+          && aliasDetail.journey.identityLabel === '赏金猎人'
+          && (aliasDetail.state.inventory ?? []).includes('温彻斯特步枪'),
+        aliasBoarded.text);
+    }
     const uiJourneyId = detail.journey.id;
     const adv = await act('advance', { journeyId: uiJourneyId, action: '望向窗外的小镇', turnId: 'ui-turn-1' });
     check('ui advance appends a turn with choices', adv.status === 200 && adv.json.result.turns.length === 2 && adv.json.result.turns[1].choices.length === 3, adv.text);
@@ -245,14 +259,14 @@ async function main() {
     // Concurrent duplicate (client re-enters mid-generation and resubmits
     // the pending turnId): both calls succeed, exactly one turn lands,
     // and no raw SQLite constraint text reaches the player.
-    const [conc1, conc2] = await Promise.all([
+    const [conc1, concStill2] = await Promise.all([
       act('advance', { journeyId: uiJourneyId, action: '走进杂货店', turnId: 'ui-turn-2' }),
       act('advance', { journeyId: uiJourneyId, action: '走进杂货店', turnId: 'ui-turn-2' }),
     ]);
     check('ui advance concurrent duplicate joins, one turn lands',
-      conc1.status === 200 && conc2.status === 200 &&
-      conc1.json.result.page.total === 3 && conc2.json.result.page.total === 3,
-      `${conc1.text} | ${conc2.text}`);
+      conc1.status === 200 && concStill2.status === 200 &&
+      conc1.json.result.page.total === 3 && concStill2.json.result.page.total === 3,
+      `${conc1.text} | ${concStill2.text}`);
     // Character chat: same Angela, same ledgers, no new turn.
     const chatOpen = await act('openChat', { journeyId: uiJourneyId, character: 'Angela' });
     check('ui openChat opens with segments + scene',
@@ -296,62 +310,158 @@ async function main() {
     check('ui chat history travels with save/load fork',
       forkedChat.json.result.messages.length === 3
         && forkedChat.json.result.opening === null, forkedChat.text);
-    // Second chat character: Dolores is pack-configured the same way.
+    // Universal chat: preset presentation no longer gates entry —
+    // having met does. Dolores ships expressions but is unmet here.
     const doloresOpen = await act('openChat', {
       journeyId: uiJourneyId, character: 'Dolores Abernathy',
     });
-    check('ui openChat opens Dolores with her own opening',
-      doloresOpen.status === 200 && doloresOpen.json.result.opening.length >= 2
-        && doloresOpen.json.result.character === 'Dolores Abernathy', doloresOpen.text);
-    const doloresTurn = await act('chatTurn', {
-      journeyId: uiJourneyId, character: 'Dolores Abernathy',
-      message: '镇子清晨真安静', turnId: 'ui-dolores-1',
+    check('ui openChat blocks a preset character not yet met',
+      doloresOpen.status === 400, doloresOpen.text);
+    // Mark a no-preset, hostile-leaning character met (test-only state
+    // edit): he chats through the same engine, default layer first,
+    // generated baseline portrait pending behind it.
+    {
+      const row = app.db.prepare('SELECT state_json FROM journeys WHERE id = ?')
+        .get(uiJourneyId);
+      const st = JSON.parse(row.state_json);
+      st.characters['Hector Escaton'] = {
+        ...st.characters['Hector Escaton'],
+        present: true, lastSeenTurn: st.turn ?? 1, affinity: -40,
+      };
+      st.present = [...new Set([...(st.present ?? []), 'Hector Escaton'])];
+      app.db.prepare('UPDATE journeys SET state_json = ? WHERE id = ?')
+        .run(JSON.stringify(st), uiJourneyId);
+    }
+    const hectorOpen = await act('openChat', {
+      journeyId: uiJourneyId, character: 'Hector Escaton',
     });
-    check('ui Dolores chatTurn replies with segments',
-      doloresTurn.status === 200 && doloresTurn.json.result.segments.length >= 1,
-      doloresTurn.text);
-    // Third chat character: Clementine, same pack configuration.
-    const clementineOpen = await act('openChat', {
-      journeyId: uiJourneyId, character: 'Clementine Pennyfeather',
+    check('ui openChat opens a met character with no preset portrait',
+      hectorOpen.status === 200 && hectorOpen.json.result.opening.length >= 1
+        && hectorOpen.json.result.portrait.status === 'pending'
+        && !!hectorOpen.json.result.identity, hectorOpen.text);
+    const hectorTurn = await act('chatTurn', {
+      journeyId: uiJourneyId, character: 'Hector Escaton',
+      message: 'Hector，我们谈谈', turnId: 'ui-hector-1',
     });
-    check('ui openChat opens Clementine with her own opening',
-      clementineOpen.status === 200 && clementineOpen.json.result.opening.length >= 2
-        && clementineOpen.json.result.character === 'Clementine Pennyfeather', clementineOpen.text);
-    const clementineTurn = await act('chatTurn', {
-      journeyId: uiJourneyId, character: 'Clementine Pennyfeather',
-      message: '这支曲子叫什么名字', turnId: 'ui-clementine-1',
+    check('ui universal chatTurn replies with segments',
+      hectorTurn.status === 200 && hectorTurn.json.result.segments.length >= 1,
+      hectorTurn.text);
+    check('ui openChat does not auto-generate the baseline portrait',
+      app.db.prepare('SELECT COUNT(*) AS n FROM chat_images WHERE journey_id = ?')
+        .get(uiJourneyId).n === 0);
+    const portrait1 = await act('chatPortrait', {
+      journeyId: uiJourneyId, character: 'Hector Escaton',
     });
-    check('ui Clementine chatTurn replies with segments',
-      clementineTurn.status === 200 && clementineTurn.json.result.segments.length >= 1,
-      clementineTurn.text);
-    // Fourth chat character: Maeve, same pack configuration.
-    const maeveOpen = await act('openChat', {
-      journeyId: uiJourneyId, character: 'Maeve Millay',
+    check('ui chatPortrait generates and caches a baseline portrait',
+      portrait1.status === 200 && portrait1.json.result.status === 'ready'
+        && portrait1.json.result.dataUrl.startsWith('data:image/png;base64,'),
+      portrait1.text);
+    const hectorReopen = await act('openChat', {
+      journeyId: uiJourneyId, character: 'Hector Escaton',
     });
-    check('ui openChat opens Maeve with her own opening',
-      maeveOpen.status === 200 && maeveOpen.json.result.opening.length >= 2
-        && maeveOpen.json.result.character === 'Maeve Millay', maeveOpen.text);
-    const maeveTurn = await act('chatTurn', {
-      journeyId: uiJourneyId, character: 'Maeve Millay',
-      message: '老板娘，给我来一杯', turnId: 'ui-maeve-1',
+    check('ui cached portrait rides openChat, no regeneration',
+      hectorReopen.json.result.portrait.status === 'ready'
+        && hectorReopen.json.result.portrait.dataUrl === portrait1.json.result.dataUrl,
+      hectorReopen.text);
+    const guestOpen = await act('openChat', {
+      journeyId: uiJourneyId, character: 'Guest',
     });
-    check('ui Maeve chatTurn replies with segments',
-      maeveTurn.status === 200 && maeveTurn.json.result.segments.length >= 1,
-      maeveTurn.text);
-    // Fifth chat character: Teddy, same pack configuration.
-    const teddyOpen = await act('openChat', {
-      journeyId: uiJourneyId, character: 'Teddy Flood',
+    check('ui openChat blocks the excluded player character',
+      guestOpen.status === 400, guestOpen.text);
+    const hectorRel = (await act('getJourney', { id: uiJourneyId }))
+      .json.result.state.relationships.find((r) => r.name === 'Hector Escaton');
+    check('ui relationship entry flags universal chat for met characters',
+      !!hectorRel && hectorRel.chat === true && hectorRel.present === true,
+      JSON.stringify(hectorRel));
+    // Scene stills + album. Pin locations: turn0 train, turn1 train
+    // (same-scene middle), turn2 saloon (scene change + latest).
+    app.db.prepare("UPDATE turns SET location = '列车' WHERE journey_id = ? AND turn_no IN (0, 1)").run(uiJourneyId);
+    app.db.prepare("UPDATE turns SET location = 'Mariposa 酒馆' WHERE journey_id = ? AND turn_no = 2").run(uiJourneyId);
+    const stillDetail = (await act('getJourney', { id: uiJourneyId })).json.result;
+    check('ui still placeholder only on first/scene-change/latest scenes',
+      stillDetail.imageAvailable === true
+        && stillDetail.turns.map((t) => t.stillOffer).join(',') === 'true,false,true'
+        && stillDetail.turns.every((t) => t.still === null),
+      JSON.stringify(stillDetail.turns.map((t) => [t.idx, t.location, t.stillOffer])));
+    const middleStill = await act('generateStill', { journeyId: uiJourneyId, turnNo: 1 });
+    check('ui generateStill refuses a same-scene middle scene', middleStill.status === 400, middleStill.text);
+    const still1 = await act('generateStill', { journeyId: uiJourneyId, turnNo: 2 });
+    check('ui generateStill creates the scene still',
+      still1.status === 200 && still1.json.result.still.dataUrl.startsWith('data:image/png;base64,'),
+      still1.text);
+    const stillAgain = await act('generateStill', { journeyId: uiJourneyId, turnNo: 2 });
+    check('ui generateStill without regenerate returns the cached still',
+      stillAgain.json.result.still.id === still1.json.result.still.id);
+    const still2 = await act('generateStill', { journeyId: uiJourneyId, turnNo: 2, regenerate: true });
+    check('ui regenerate replaces the displayed still',
+      still2.status === 200 && still2.json.result.still.id !== still1.json.result.still.id);
+    // Concurrent stills: two placeholders at once (turn0 first
+    // generation + turn2 regenerate) plus a duplicate click on
+    // turn0. Each result must land on its own turn; the duplicate
+    // joins the in-flight generation instead of starting another.
+    const [stillConc0, stillConc0Dup, stillConc2] = await Promise.all([
+      act('generateStill', { journeyId: uiJourneyId, turnNo: 0 }),
+      act('generateStill', { journeyId: uiJourneyId, turnNo: 0 }),
+      act('generateStill', { journeyId: uiJourneyId, turnNo: 2, regenerate: true }),
+    ]);
+    check('ui concurrent still generations land on their own turns',
+      stillConc0.status === 200 && stillConc2.status === 200
+        && stillConc0.json.result.still.turnNo === 0
+        && stillConc2.json.result.still.turnNo === 2
+        && stillConc0.json.result.still.id !== stillConc2.json.result.still.id,
+      JSON.stringify([stillConc0.text, stillConc2.text]));
+    check('ui duplicate still click joins the in-flight generation',
+      stillConc0Dup.json.result.still.id === stillConc0.json.result.still.id);
+    const afterStill = (await act('getJourney', { id: uiJourneyId })).json.result;
+    check('ui still shows on its scene after refresh, placeholder gone',
+      afterStill.turns[2].still?.id === stillConc2.json.result.still.id
+        && afterStill.turns[2].stillOffer === false
+        && afterStill.turns[0].still?.id === stillConc0.json.result.still.id);
+    const chronStills = (await act('getChronicleTurns', { journeyId: uiJourneyId })).json.result;
+    check('ui chronicle carries no still data',
+      chronStills.turns.every((t) => t.still === null && t.stillOffer === false));
+    const album1 = (await act('getAlbum', { journeyId: uiJourneyId })).json.result;
+    const albumStills = album1.items.filter((i) => i.kind === 'still');
+    check('ui album keeps replaced still alongside current',
+      albumStills.length === 4 && albumStills.filter((i) => i.current).length === 2
+        && albumStills.every((i) => i.deletable),
+      JSON.stringify(albumStills.map((i) => [i.turnNo, i.current])));
+    check('ui album presets unlock by visited scene and met character only',
+      album1.items.some((i) => i.kind === 'preset' && i.asset === 'train39.webp')
+        && album1.items.some((i) => i.kind === 'preset' && i.title === 'Angela')
+        && !album1.items.some((i) => i.title === 'Dolores Abernathy')
+        && album1.items.filter((i) => i.kind === 'preset').every((i) => !i.deletable),
+      JSON.stringify(album1.items.map((i) => [i.kind, i.title])));
+    check('ui album holds the generated baseline',
+      album1.items.some((i) => i.kind === 'baseline' && i.character === 'Hector Escaton' && i.deletable));
+    const presetDelete = await act('deleteAlbumImage', {
+      journeyId: uiJourneyId, kind: 'preset', id: 'preset:train39.webp',
     });
-    check('ui openChat opens Teddy with his own opening',
-      teddyOpen.status === 200 && teddyOpen.json.result.opening.length >= 2
-        && teddyOpen.json.result.character === 'Teddy Flood', teddyOpen.text);
-    const teddyTurn = await act('chatTurn', {
-      journeyId: uiJourneyId, character: 'Teddy Flood',
-      message: 'Teddy，陪我走一段', turnId: 'ui-teddy-1',
+    check('ui preset images cannot be deleted', presetDelete.status === 400, presetDelete.text);
+    const forkStills = await act('forkJourney', { journeyId: uiJourneyId, turnNo: 2 });
+    const forkAlbum = (await act('getAlbum', { journeyId: forkStills.json.result.journey.id })).json.result;
+    check('ui fork copies stills and baseline',
+      forkAlbum.items.filter((i) => i.kind === 'still').length === 4
+        && forkAlbum.items.some((i) => i.kind === 'baseline'),
+      JSON.stringify(forkAlbum.items.map((i) => i.kind)));
+    const delCurrent = await act('deleteAlbumImage', {
+      journeyId: uiJourneyId, kind: 'still', id: stillConc2.json.result.still.id,
     });
-    check('ui Teddy chatTurn replies with segments',
-      teddyTurn.status === 200 && teddyTurn.json.result.segments.length >= 1,
-      teddyTurn.text);
+    const afterDelete = (await act('getJourney', { id: uiJourneyId })).json.result;
+    const album2 = (await act('getAlbum', { journeyId: uiJourneyId })).json.result;
+    check('ui deleting current still returns scene to placeholder, old copy stays',
+      delCurrent.status === 200 && afterDelete.turns[2].still === null
+        && afterDelete.turns[2].stillOffer === true
+        && album2.items.filter((i) => i.kind === 'still').length === 3);
+    await act('deleteAlbumImage', {
+      journeyId: uiJourneyId, kind: 'baseline', id: 'baseline:Hector Escaton',
+    });
+    const hectorAfterBaselineDelete = await act('openChat', {
+      journeyId: uiJourneyId, character: 'Hector Escaton',
+    });
+    check('ui deleting baseline returns chat to the generate placeholder',
+      hectorAfterBaselineDelete.json.result.portrait.status === 'pending');
+
     // Story advanced since the last chat: re-entry opens fresh at once,
     // however short the gap; without advancing it would replay.
     const forkAdv = await act('advance', {
@@ -485,7 +595,7 @@ async function main() {
   {
     const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'worldsim-smoke-malena-'));
     const app2 = await createApp({
-      env: { ...process.env, LLM_PROVIDER: 'mock', WORLDSIM_PACK: 'malena' },
+      env: { ...process.env, LLM_PROVIDER: 'mock', IMAGE_PROVIDER: 'none', WORLDSIM_PACK: 'malena' },
       dataDir: tmp2,
     });
     try {
@@ -497,11 +607,12 @@ async function main() {
       check('malena getHome packId', home.json?.result?.packId === 'malena', home.text);
       const ui = home.json?.result?.packUi;
       check('malena threshold is its own copy',
-        ui?.threshold?.wordmarkLeft === 'CASTELCUTO' && ui?.threshold?.heroAsset === null,
+        ui?.threshold?.wordmarkLeft === 'CASTELCUTO'
+          && ui?.threshold?.heroAsset === 'malena-doorway.webp',
         JSON.stringify(ui?.threshold));
       check('malena ui has no westworld copy',
         !JSON.stringify(ui).includes('Westworld') && !JSON.stringify(ui).includes('安吉拉'));
-      check('malena has no chat entry (no expression assets)', !ui?.chat);
+      check('malena chat is universal with preset presentation', !!ui?.chat?.characters?.Gennaro);
       const rec = await act2('receptionTurn', {
         message: '我来看看这个镇子', history: [], turnCount: 1, turnId: 'malena-1',
         draft: { guestName: '', hat: null, identity: null, outfit: '', gear: [], gearExcluded: [], desireThreads: [], desire: '', desireResolved: false },
@@ -522,6 +633,57 @@ async function main() {
       });
       check('malena advance one turn', adv.status === 200 && adv.json.result.turns.length === 2, adv.text);
       assertNoEngineLeak('malena detail', adv.json.result);
+      {
+        const row = app2.db.prepare('SELECT state_json FROM journeys WHERE id = ?')
+          .get(d.journey.id);
+        const st = JSON.parse(row.state_json);
+        for (const name of ['Renato', 'Gennaro']) {
+          st.characters[name] = {
+            ...st.characters[name], present: true, lastSeenTurn: st.turn ?? 1,
+          };
+        }
+        st.present = [...new Set([...(st.present ?? []), 'Renato', 'Gennaro'])];
+        app2.db.prepare('UPDATE journeys SET state_json = ? WHERE id = ?')
+          .run(JSON.stringify(st), d.journey.id);
+      }
+      const renatoOpen = await act2('openChat', {
+        journeyId: d.journey.id, character: 'Renato',
+      });
+      check('malena excluded minor cannot chat even when met and present',
+        renatoOpen.status === 400, renatoOpen.text);
+      const renatoTurn = await act2('chatTurn', {
+        journeyId: d.journey.id, character: 'Renato',
+        message: '你好', turnId: 'malena-renato-1',
+      });
+      check('malena excluded minor chatTurn blocked server-side',
+        renatoTurn.status === 400, renatoTurn.text);
+      const gennaroOpen = await act2('openChat', {
+        journeyId: d.journey.id, character: 'Gennaro',
+      });
+      check('malena Gennaro chats on the default layer (no image provider)',
+        gennaroOpen.status === 200 && gennaroOpen.json.result.opening.length >= 1
+          && gennaroOpen.json.result.portrait.status === 'none',
+        gennaroOpen.text);
+      const malenaDetail = (await act2('getJourney', { id: d.journey.id })).json.result;
+      check('malena no image provider means no still placeholder anywhere',
+        malenaDetail.imageAvailable === false
+          && malenaDetail.turns.every((t) => t.stillOffer === false && t.still === null),
+        JSON.stringify(malenaDetail.turns.map((t) => t.stillOffer)));
+      const malenaStill = await act2('generateStill', { journeyId: d.journey.id, turnNo: 1 });
+      check('malena generateStill refuses without an image provider',
+        malenaStill.status === 400, malenaStill.text);
+      const malenaAlbum = (await act2('getAlbum', { journeyId: d.journey.id })).json.result;
+      check('malena album presets reached, minor preset absent, nothing generated',
+        malenaAlbum.items.some((i) => i.kind === 'preset')
+          && !malenaAlbum.items.some((i) => i.title === 'Renato')
+          && malenaAlbum.items.every((i) => i.kind === 'preset' && !i.deletable),
+        JSON.stringify(malenaAlbum.items.map((i) => [i.kind, i.title])));
+      const malenaRels = (await act2('getJourney', { id: d.journey.id }))
+        .json.result.state.relationships;
+      check('malena relationship chat flags: Gennaro yes, Renato never',
+        malenaRels.find((r) => r.name === 'Gennaro')?.chat === true
+          && malenaRels.find((r) => r.name === 'Renato')?.chat === false,
+        JSON.stringify(malenaRels.map((r) => [r.name, r.chat])));
       // Fork from the first turn's snapshot: new journey, original intact.
       const chron = await act2('getChronicleTurns', { journeyId: d.journey.id });
       const forkable = chron.json.result.turns.filter((t) => t.hasSnapshot);

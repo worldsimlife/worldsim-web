@@ -6,10 +6,15 @@
 // so the main stage echoes it later. History lives inside journey state
 // (state.chat[character]) so saves fork with it for free.
 //
-// Pack-configured: seed.pack.chat.characters names who can be chatted
-// with and where their expression assets live; a pack without it simply
-// has no chat entry. Pure text LLM — expressions are pre-generated
-// assets, never real-time image generation.
+// Universal chat: anyone the player has met can be chatted with, hostile
+// or not — attitude lives in the archive and the prompt, not in the
+// entry gate. The assembled seed's pack.chat.characters (pack.json
+// author layer) only declares who ships a preset portrait/expression
+// set; everyone else gets the default typographic layer, plus one
+// generated baseline portrait when an image provider is configured.
+// pack.chat.exclude names who can never be
+// chatted with (minors above all): no entry, no server path, regardless
+// of having met them.
 
 import { clamp, roundInt, isNearDuplicate, canonicalName } from './util.js';
 import { memoryVisibleTo, scheduleLine, tierCapLine, visibleArchive } from './tier.js';
@@ -85,7 +90,8 @@ export const CHAT_SCHEMA = {
   },
 };
 
-/** Chat-capable characters declared by the pack (possibly none). */
+/** Characters with preset chat presentation declared by the pack
+ *  (expression assets / accent). This no longer gates who can chat. */
 export function chatCharacters(seed) {
   const list = seed?.pack?.chat?.characters;
   return Array.isArray(list) ? list.filter((c) => c && typeof c.name === 'string') : [];
@@ -93,6 +99,103 @@ export function chatCharacters(seed) {
 
 export function chatConfigFor(seed, characterName) {
   return chatCharacters(seed).find((c) => c.name === characterName) ?? null;
+}
+
+/** Names the pack bars from chat entirely (e.g. minors). Checked at
+ *  every entry and again server-side; meeting them changes nothing. */
+export function chatExcludedNames(seed) {
+  const list = seed?.pack?.chat?.exclude;
+  return Array.isArray(list) ? list.filter((n) => typeof n === 'string' && n) : [];
+}
+
+export function isChatExcluded(seed, characterName) {
+  return chatExcludedNames(seed).includes(characterName);
+}
+
+/** Has the player actually met this character in this journey? Present
+ *  now, seen in an earlier scene, or already bound by a shared memory,
+ *  promise, impression or prior chat. Mere existence in the archive —
+ *  or a preset affinity — is not a meeting. */
+export function hasMetCharacter(state, characterName) {
+  const c = state?.characters?.[characterName];
+  if (!c) return false;
+  if (c.present || (c.lastSeenTurn ?? 0) > 0) return true;
+  if (c.note || c.dilemma || c.condition) return true;
+  if ((state.memories ?? []).some(
+    (m) => Array.isArray(m.characters) && m.characters.includes(characterName))) return true;
+  if ((state.promises ?? []).some(
+    (p) => p.from === characterName || p.to === characterName)) return true;
+  return (state.chat?.[characterName]?.messages?.length ?? 0) > 0;
+}
+
+/**
+ * May this character be chatted with right now? A real archive
+ * character, not pack-excluded, not the player, and met — except in
+ * reception, where the receptionist is by definition in front of the
+ * guest (and only she is). Affinity never gates: a hostile character
+ * can be talked to, and her hostility is hers to play.
+ */
+export function chatEligible(seed, state, characterName, options = {}) {
+  if (!characterName || isChatExcluded(seed, characterName)) return false;
+  if (!(seed?.characters ?? []).some((c) => c.name === characterName)) return false;
+  if (characterName === seed?.pack?.playerCharacter) return false;
+  if (state?.player?.name && characterName === state.player.name) return false;
+  if (options.reception) {
+    return characterName === (seed?.pack?.reception?.character ?? characterName);
+  }
+  // The receptionist received the guest before boarding: met by
+  // definition, even before any scene marks her present.
+  if (characterName === seed?.pack?.reception?.character) return true;
+  return hasMetCharacter(state, characterName);
+}
+
+/** Does the pack ship a preset portrait/expression set for her? Those
+ *  characters never get a generated baseline portrait. */
+export function chatHasPresetPortrait(seed, characterName) {
+  const cfg = chatConfigFor(seed, characterName);
+  const expressions = cfg?.expressions;
+  return !!expressions && typeof expressions === 'object'
+    && Object.values(expressions).some((v) => typeof v === 'string' && v);
+}
+
+function archiveSection(archive, headings) {
+  if (typeof archive !== 'string') return '';
+  for (const heading of headings) {
+    const m = archive.match(new RegExp(`^#{2,4}\\s*${heading}\\s*$`, 'm'));
+    if (!m) continue;
+    const rest = archive.slice(m.index + m[0].length);
+    const next = rest.search(/^#{1,4}\s/m);
+    const body = (next >= 0 ? rest.slice(0, next) : rest).trim();
+    if (body) return body;
+  }
+  return '';
+}
+
+/**
+ * Prompt for the one generated baseline portrait: identity line,
+ * then both archive sections that describe how she looks — overall
+ * image (dress, bearing, setting) and appearance (face, build) —
+ * with pack style on top. Vertical close portrait matching the
+ * chat composition; no text.
+ */
+export function chatPortraitPrompt(seed, characterName) {
+  const seedChar = (seed?.characters ?? []).find((c) => c.name === characterName);
+  // 整体形象与外貌两段都进：前者给衣着、气质与场景感，后者给
+  // 面孔与身形细节。只取一段时衣着走向容易被另一段的措辞带偏
+  // 过头；两段各截断、总长受控，身份行打头定调。
+  const section = (heading, cap) => archiveSection(seedChar?.publicArchive, [heading])
+    .replace(/\s+/g, ' ').slice(0, cap);
+  const overall = section('整体形象', 520);
+  const appearance = section('外貌', 520);
+  const style = typeof seed?.pack?.chat?.portraitStyle === 'string'
+    ? seed.pack.chat.portraitStyle : '';
+  return [
+    `竖幅近景人物肖像：${characterName}${seedChar?.identity ? `（${seedChar.identity}）` : ''}。`,
+    overall && overall !== appearance ? `整体形象：${overall}` : '',
+    appearance ? `外貌：${appearance}` : '',
+    style,
+    '人物居中偏上，面部清晰、神情平静，背景虚化；画面里不要出现任何文字、水印或边框。',
+  ].filter(Boolean).join(' ');
 }
 
 /** The chat record for one character inside journey state (may be absent

@@ -70,6 +70,26 @@ LLM_PROVIDER=mock
 可空类型数组、枚举、字符串 minLength、数组 min/maxItems 与 items、
 嵌套 properties），返回错误字符串数组，空数组即合法。
 
+## 生图适配器
+
+`createImageProvider(env, deps)` 默认从叙事 LLM 配置推导：
+OpenAI 兼容 LLM 加一行 `IMAGE_MODEL` 即同端点同 key 生图
+（`openai-images` 协议）；没加、或 DeepSeek/Anthropic/mock 这类
+无生图接口的配置，静默返回 null 无占位。显式设 `IMAGE_PROVIDER`
+是高级路径（另配生图 API）：`openai-images`（别名
+`openai`/`openai-compatible`）、`generations-image` 火山方舟/百炼
+千问兼容、`siliconflow`、`gemini` Interactions API、`mock`；
+`none` 强制关闭。`IMAGE_BASE_URL`/`IMAGE_API_KEY` 缺省继承 LLM 的。
+配置表、参考图上限、水印默认与示例模型见根 README「高级设置」。
+
+返回 `{ provider, model, capabilities, supportsReferences,
+generate(prompt, { size, references }) }`；`capabilities` 为
+`{ supportsReferences, maxReferences, sizeMode }` 描述符，调用方按
+`maxReferences` 截断参考图（角色优先、场景图最后）。参考图被
+400/404/405/422 拒绝时自动回落纯文本重试一次并打服务端日志，
+其余错误直接抛。`IMAGE_EXTRA_BODY`（JSON）合并进请求体作逃生舱。
+真实 provider 只有假 fetch 单测覆盖，未带 key 实测。
+
 ## 测试
 
 ```sh

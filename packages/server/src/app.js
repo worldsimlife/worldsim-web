@@ -104,6 +104,7 @@ export async function createApp(options = {}) {
 
   let engine = options.engine ?? null;
   let llm = options.llm ?? null;
+  let imageProvider = options.imageProvider ?? null;
   const loadErrors = {};
 
   if (!engine) {
@@ -117,6 +118,9 @@ export async function createApp(options = {}) {
     try {
       const llmModule = await import(pathToFileURL(path.join(repoRoot, 'packages', 'llm', 'index.js')).href);
       llm = llmModule.createLLM(env);
+      // Optional: image generation derives from the LLM config
+      // (IMAGE_MODEL turns it on); null -> default chat layer.
+      imageProvider = llmModule.createImageProvider(env);
     } catch (err) {
       loadErrors.llm = String(err?.message ?? err);
     }
@@ -220,6 +224,7 @@ export async function createApp(options = {}) {
       model: llm?.model ?? null,
       engine: engine ? 'loaded' : 'unavailable',
       llm: llm ? 'loaded' : 'unavailable',
+      image: imageProvider ? `${imageProvider.provider}/${imageProvider.model}` : 'none',
       loadErrors: Object.keys(loadErrors).length ? loadErrors : undefined,
       packs: packStore.listPacks().map((p) => p.id),
       time: now(),
@@ -639,6 +644,10 @@ export async function createApp(options = {}) {
           db,
           engine: requireEngine(),
           complete: (messages, schema) => requireLLM().complete(messages, schema),
+          generateImage: imageProvider
+            ? (prompt, options) => imageProvider.generate(prompt, options) : null,
+          imageCapabilities: imageProvider?.capabilities ?? null,
+          loadPackAsset: (packId, asset) => packStore.loadPackAsset(packId, asset),
           loadSeed: (packId) => packStore.loadSeed(packId),
           loadTheme: (packId) => packStore.loadTheme(packId),
           defaultPackId: env.WORLDSIM_PACK ?? 'westworld',

@@ -12,9 +12,21 @@ import { sanitizeVisible } from './visible.js';
 const now = () => new Date().toISOString();
 const TURN_WINDOW = 20;
 
-// Identity labels are pack configuration (seed.pack.reception.identityLabels);
-// this is only the fallback for packs that do not declare them.
+// Identity labels are pack configuration (pack.json reception.identityLabels,
+// read through the assembled seed's pack section); this is only the
+// fallback for packs that do not declare them.
 const FALLBACK_IDENTITY_LABELS = { guest: '游客' };
+
+// Identity ids have one canonical form per pack (the identityTemplates
+// key). Older saves and model output may carry a retired alias id;
+// reception.identityAliases in pack config maps alias -> canonical, and
+// every identity read/write resolves through it. Code never hardcodes
+// an identity name.
+export function canonicalIdentity(identity, aliases) {
+  if (typeof identity !== 'string' || !identity) return identity ?? null;
+  const target = aliases && typeof aliases === 'object' ? aliases[identity] : null;
+  return typeof target === 'string' && target ? target : identity;
+}
 
 export function phaseLabel(timeOfDay) {
   const tod = String(timeOfDay ?? '').trim();
@@ -35,9 +47,10 @@ export function phaseLabel(timeOfDay) {
   return tod || '清晨';
 }
 
-function identityLabel(state, labels = FALLBACK_IDENTITY_LABELS) {
+function identityLabel(state, labels = FALLBACK_IDENTITY_LABELS, aliases = null) {
   if (state.player?.identityLabel) return state.player.identityLabel;
-  const identity = state.player?.identity ?? '';
+  // Old saves may store a retired alias id; resolve before labelling.
+  const identity = canonicalIdentity(state.player?.identity ?? '', aliases) ?? '';
   return labels[identity] ?? FALLBACK_IDENTITY_LABELS[identity] ?? (identity || '游客');
 }
 
@@ -155,15 +168,35 @@ function inFlightFor(db) {
 
 /**
  * deps: { db, engine, complete(messages, schema), loadSeed(packId),
- *         loadTheme(packId), defaultPackId, syncCommit }
+ *         loadTheme(packId), defaultPackId, syncCommit,
+ *         generateImage(prompt, options?) -> { mime, data } | null,
+ *         imageCapabilities { supportsReferences, maxReferences,
+ *         sizeMode } | null,
+ *         loadPackAsset(packId, asset) -> { mime, data } | null }
+ * generateImage is optional: without it there is no baseline portrait
+ * (default typographic chat layer) and no scene-still placeholder
+ * anywhere. loadPackAsset feeds reference images to still generation;
+ * imageCapabilities (the image provider's descriptor) caps how many
+ * references are gathered — cast first, scene asset last, so
+ * truncation drops scenery before likeness.
  */
 export function createUiActions(deps) {
-  const { db, engine, complete, loadSeed, syncCommit } = deps;
+  const { db, engine, complete, loadSeed, syncCommit, generateImage, loadPackAsset } = deps;
+  const imageCapabilities = deps.imageCapabilities ?? null;
   const inFlightAdvances = inFlightFor(db);
   const packId = deps.defaultPackId ?? 'westworld';
   const seed = () => loadSeed(packId);
   const receptionCfg = () => seed()?.pack?.reception ?? {};
   const identityLabels = () => receptionCfg().identityLabels ?? FALLBACK_IDENTITY_LABELS;
+  const identityAliases = () => receptionCfg().identityAliases ?? null;
+  const canonIdentity = (identity) => canonicalIdentity(identity, identityAliases());
+  // Every draft entering or leaving reception settles its identity to
+  // the canonical id, so an alias never reaches a prompt or a save.
+  const draftOf = (raw) => {
+    const draft = normalizeDraft(raw);
+    draft.identity = canonIdentity(draft.identity);
+    return draft;
+  };
 
   const receptionSessionRow = (id) => (id
     ? db.prepare('SELECT * FROM reception_sessions WHERE id = ?').get(id) ?? null
@@ -188,7 +221,8 @@ export function createUiActions(deps) {
     const cfg = receptionCfg();
     const state = engine.createInitialState(seed(), {
       playerName: draft.guestName || 'Guest',
-      identity: draft.identity ? (identityLabels()[draft.identity] ?? draft.identity) : '',
+      identity: draft.identity
+        ? (identityLabels()[canonIdentity(draft.identity)] ?? draft.identity) : '',
       outfit: draft.outfit ? [draft.outfit] : [],
       inventory: draft.gear,
       phase: 'reception',
@@ -263,11 +297,58 @@ export function createUiActions(deps) {
     };
   }
 
+  const dataUrlOf = (mime, data) =>
+    `data:${mime};base64,${Buffer.from(data).toString('base64')}`;
+
+  // Per-turn still state for a set of turn rows: current image dataUrl,
+  // placeholder eligibility (scene-change / latest / deleted-still),
+  // computed against the journey's full location sequence.
+  function stillContexts(journeyId, rows) {
+    const seq = db
+      .prepare('SELECT turn_no, location FROM turns WHERE journey_id = ? ORDER BY turn_no ASC')
+      .all(journeyId);
+    const prevLoc = new Map();
+    seq.forEach((t, i) => prevLoc.set(t.turn_no, i === 0 ? null : seq[i - 1].location));
+    const latestNo = seq.length ? seq[seq.length - 1].turn_no : null;
+    const images = db
+      .prepare('SELECT id, turn_no, mime, data, is_current FROM turn_images WHERE journey_id = ?')
+      .all(journeyId);
+    const byTurn = new Map();
+    for (const img of images) {
+      const entry = byTurn.get(img.turn_no) ?? { current: null, any: false };
+      entry.any = true;
+      if (img.is_current) entry.current = img;
+      byTurn.set(img.turn_no, entry);
+    }
+    const ctx = new Map();
+    for (const row of rows) {
+      const entry = byTurn.get(row.turn_no);
+      const current = entry?.current ?? null;
+      ctx.set(row.turn_no, {
+        still: current
+          ? { id: current.id, dataUrl: dataUrlOf(current.mime, current.data) }
+          : null,
+        stillOffer: engine.stillOffer ? engine.stillOffer({
+          location: row.location,
+          prevLocation: prevLoc.get(row.turn_no) ?? null,
+          isLatest: row.turn_no === latestNo,
+          hasStill: !!current,
+          hadStill: !!entry?.any,
+          imageAvailable: !!generateImage,
+        }) : false,
+      });
+    }
+    return ctx;
+  }
+
   function visible(state) {
     return sanitizeVisible(engine.projectVisibleState(state, seed()));
   }
 
-  function turnView(row) {
+  // Still context for the main stage: current image (if any) and
+  // whether the quiet placeholder may show. Chronicle views pass no
+  // context, so no still data ever reaches the chronicle.
+  function turnView(row, stillCtx = null) {
     let choices = [];
     try {
       const parsed = JSON.parse(row.options_json || '[]');
@@ -285,6 +366,8 @@ export function createUiActions(deps) {
       location: row.location ?? '',
       sceneTitle: row.scene_title ?? '',
       hasSnapshot: row.has_snapshot === 1,
+      still: stillCtx?.still ?? null,
+      stillOffer: stillCtx?.stillOffer ?? false,
     };
   }
 
@@ -300,7 +383,7 @@ export function createUiActions(deps) {
       .prepare('SELECT COUNT(*) AS n FROM turns WHERE journey_id = ?')
       .get(row.id).n;
     const allTurns = db
-      .prepare('SELECT turn_no, day, time_of_day, scene_title FROM turns WHERE journey_id = ?')
+      .prepare('SELECT turn_no, day, time_of_day, scene_title, location FROM turns WHERE journey_id = ?')
       .all(row.id);
     const turnMeta = new Map(allTurns.map((t) => [t.turn_no, t]));
 
@@ -335,7 +418,7 @@ export function createUiActions(deps) {
           dilemma: c.dilemma ?? '',
           unfinished: (c.promises ?? []).map((p) => `${p.from} → ${p.to}：${p.text}`),
           memories: (c.memories ?? []).map((m) => m.text),
-          chat: !!engine.chatConfigFor?.(seed(), c.name),
+          chat: engine.chatEligible ? engine.chatEligible(seed(), state, c.name) : !!engine.chatConfigFor?.(seed(), c.name),
         };
       });
 
@@ -361,7 +444,7 @@ export function createUiActions(deps) {
         id: row.id,
         guestName: playerName,
         hat: state.player?.hat === 'black' ? 'black' : 'white',
-        identityLabel: identityLabel(state, identityLabels()),
+        identityLabel: identityLabel(state, identityLabels(), identityAliases()),
         day: state.day ?? 1,
         phase: phaseLabel(state.timeOfDay),
         location: state.location ?? '',
@@ -371,7 +454,11 @@ export function createUiActions(deps) {
         health: Math.round(state.player?.stamina ?? 100) + 0,
         reputation: Math.round(state.player?.reputation ?? 0) + 0,
       },
-      turns: turnRows.map(turnView),
+      turns: (() => {
+        const ctx = stillContexts(row.id, turnRows);
+        return turnRows.map((t) => turnView(t, ctx.get(t.turn_no)));
+      })(),
+      imageAvailable: !!generateImage,
       page: { total },
       state: {
         relationships,
@@ -592,7 +679,311 @@ function nowText(now, timezone) {
     return detail(journeyRow(args.journeyId));
   }
 
+  // Baseline portrait state for the chat header layer: preset assets
+  // win, then this journey's cached generated image, then 'pending'
+  // (generation is available; the client shows a quiet placeholder
+  // and only calls chatPortrait when the player clicks it), else
+  // 'none' — no placeholder, the default layer stands.
+  function portraitState(journeyId, character) {
+    if (engine.chatHasPresetPortrait?.(seed(), character)) return { status: 'preset' };
+    if (!journeyId) return { status: 'none' };
+    const row = db.prepare(
+      'SELECT mime, data FROM chat_images WHERE journey_id = ? AND character = ?',
+    ).get(journeyId, character);
+    if (row) {
+      return {
+        status: 'ready',
+        dataUrl: `data:${row.mime};base64,${Buffer.from(row.data).toString('base64')}`,
+      };
+    }
+    return { status: generateImage ? 'pending' : 'none' };
+  }
+
+  async function chatPortrait(args) {
+    const character = String(args.character ?? '').trim();
+    const row = journeyRow(args.journeyId);
+    if (!row) throw new Error('这段旅程找不到了。');
+    const state = JSON.parse(row.state_json);
+    if (!engine.chatEligible?.(seed(), state, character)) {
+      throw new Error('这个人还不能这样交谈。');
+    }
+    const current = portraitState(args.journeyId, character);
+    if (current.status !== 'pending') return current;
+    // One generation per journey+character, however many entries ask;
+    // failure is silent — the default layer simply stays.
+    const key = `portrait:${args.journeyId}:${character}`;
+    let promise = inFlightAdvances.get(key)?.promise;
+    if (!promise) {
+      promise = (async () => {
+        const prompt = engine.chatPortraitPrompt(seed(), character);
+        const image = await generateImage(prompt);
+        const data = Buffer.isBuffer(image.data)
+          ? image.data : Buffer.from(image.data);
+        db.prepare(
+          `INSERT OR REPLACE INTO chat_images
+             (journey_id, character, mime, data, prompt, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        ).run(args.journeyId, character, image.mime || 'image/png', data, prompt, now());
+        return portraitState(args.journeyId, character);
+      })().catch(() => ({ status: 'failed' }))
+        .finally(() => {
+          if (inFlightAdvances.get(key)?.promise === promise) {
+            inFlightAdvances.delete(key);
+          }
+        });
+      inFlightAdvances.set(key, { action: 'portrait', promise });
+    }
+    return promise;
+  }
+
+  // --- scene stills + album -------------------------------------------
+  // A still is generated only when the player clicks the placeholder
+  // (or the quiet regenerate entry on an existing still). Without an
+  // image provider there is no placeholder and this action refuses.
+
+  function sceneAssetFor(location) {
+    const visuals = seed()?.pack?.theme?.ui?.sceneVisuals ?? [];
+    let fallback = null;
+    for (const v of visuals) {
+      if (!v?.asset) continue;
+      if (!v.locationPattern) { fallback = fallback ?? v.asset; continue; }
+      try {
+        if (new RegExp(v.locationPattern).test(location ?? '')) return v.asset;
+      } catch { /* bad pattern in pack config: skip */ }
+    }
+    return fallback;
+  }
+
+  // Reference images for consistency: cast first (each member's
+  // preset neutral portrait or generated baseline — likeness is
+  // what drifts), the pack's scene asset last if a slot remains.
+  // Capped by the provider's capability descriptor (default 4 when
+  // the deployment does not declare one); missing assets drop out.
+  function stillReferences(journeyId, location, cast) {
+    const cap = imageCapabilities
+      ? (imageCapabilities.supportsReferences
+        ? Math.max(0, imageCapabilities.maxReferences ?? 4) : 0)
+      : 4;
+    const refs = [];
+    const push = (img) => {
+      if (img?.data?.length && refs.length < cap) {
+        refs.push({ mime: img.mime || 'image/png', data: Buffer.from(img.data) });
+      }
+    };
+    for (const name of cast) {
+      if (refs.length >= cap) break;
+      const neutral = engine.chatConfigFor?.(seed(), name)?.expressions?.neutral;
+      if (neutral && loadPackAsset) {
+        try { push(loadPackAsset(packId, neutral)); } catch { /* optional */ }
+        continue;
+      }
+      const row = db.prepare(
+        'SELECT mime, data FROM chat_images WHERE journey_id = ? AND character = ?',
+      ).get(journeyId, name);
+      if (row) push(row);
+    }
+    const sceneAsset = sceneAssetFor(location);
+    if (sceneAsset && loadPackAsset) {
+      try { push(loadPackAsset(packId, sceneAsset)); } catch { /* optional */ }
+    }
+    return refs;
+  }
+
+  async function generateStill(args) {
+    if (!generateImage) throw new Error('这个世界没有配文生图，留不下剧照。');
+    const row = journeyRow(args.journeyId);
+    if (!row) throw new Error('这段旅程找不到了。');
+    const turnNo = Number(args.turnNo);
+    const turn = db.prepare(
+      'SELECT * FROM turns WHERE journey_id = ? AND turn_no = ?',
+    ).get(args.journeyId, turnNo);
+    if (!turn) throw new Error('这一幕找不到了。');
+    const current = db.prepare(
+      'SELECT id, mime, data FROM turn_images WHERE journey_id = ? AND turn_no = ? AND is_current = 1',
+    ).get(args.journeyId, turnNo);
+    if (current && !args.regenerate) {
+      return { still: { id: current.id, turnNo, dataUrl: dataUrlOf(current.mime, current.data) } };
+    }
+    if (!current) {
+      const ctx = stillContexts(args.journeyId, [turn]).get(turnNo);
+      if (!ctx?.stillOffer) throw new Error('这一幕不留剧照。');
+    }
+    const key = `still:${args.journeyId}:${turnNo}`;
+    let promise = inFlightAdvances.get(key)?.promise;
+    if (!promise) {
+      promise = (async () => {
+        // Who stood in this scene: the turn's own snapshot when it
+        // exists; the live state only for the latest scene.
+        let present = [];
+        if (turn.state_gz) {
+          try {
+            present = JSON.parse(gunzipSync(turn.state_gz).toString('utf8')).present ?? [];
+          } catch { present = []; }
+        } else {
+          const state = JSON.parse(row.state_json);
+          const latest = db.prepare(
+            'SELECT MAX(turn_no) AS n FROM turns WHERE journey_id = ?',
+          ).get(args.journeyId).n;
+          if (turnNo === latest) present = state.present ?? [];
+        }
+        const cast = engine.stillCast ? engine.stillCast(seed(), present) : [];
+        const prompt = engine.stillPrompt(seed(), {
+          location: turn.location ?? '',
+          sceneTitle: turn.scene_title ?? '',
+          phase: phaseLabel(turn.time_of_day),
+          day: turn.day ?? 1,
+          narration: turn.narration ?? '',
+          present,
+        });
+        const references = stillReferences(args.journeyId, turn.location, cast);
+        let image;
+        try {
+          image = await generateImage(prompt, { size: '1536x1024', references });
+        } catch (err) {
+          // Only a reference-rejection earns a text-only retry (the
+          // repo image provider already retries internally and marks
+          // referencesFallbackAttempted; this covers deployments
+          // whose generateImage does not). Auth/rate-limit/5xx must
+          // surface, not be masked by a second call.
+          const rejected = [400, 404, 405, 422].includes(err?.status);
+          if (references.length === 0 || !rejected
+            || err?.referencesFallbackAttempted) throw err;
+          console.warn(`[image] still references rejected (HTTP ${err.status}); `
+            + 'retrying text-only');
+          image = await generateImage(prompt, { size: '1536x1024', references: [] });
+        }
+        const data = Buffer.isBuffer(image.data) ? image.data : Buffer.from(image.data);
+        const id = randomUUID();
+        db.exec('BEGIN');
+        try {
+          db.prepare(
+            'UPDATE turn_images SET is_current = 0 WHERE journey_id = ? AND turn_no = ?',
+          ).run(args.journeyId, turnNo);
+          db.prepare(
+            `INSERT INTO turn_images (id, journey_id, turn_no, mime, data, prompt, is_current, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
+          ).run(id, args.journeyId, turnNo, image.mime || 'image/png', data, prompt, now());
+          db.exec('COMMIT');
+        } catch (err) {
+          db.exec('ROLLBACK');
+          throw err;
+        }
+        return { still: { id, turnNo, dataUrl: dataUrlOf(image.mime || 'image/png', data) } };
+      })().finally(() => {
+        if (inFlightAdvances.get(key)?.promise === promise) {
+          inFlightAdvances.delete(key);
+        }
+      });
+      inFlightAdvances.set(key, { action: 'still', promise });
+    }
+    return promise;
+  }
+
+  // Album: preset scene/portrait assets the journey has actually
+  // reached, generated baselines, and every still (replaced ones
+  // included). Presets are never deletable; generated images are.
+  function getAlbum(args) {
+    const row = journeyRow(args.journeyId);
+    if (!row) throw new Error('这段旅程找不到了。');
+    const state = JSON.parse(row.state_json);
+    const s = seed();
+    const ui = s?.pack?.theme?.ui ?? {};
+    const visited = new Set(
+      db.prepare('SELECT DISTINCT location FROM turns WHERE journey_id = ?')
+        .all(args.journeyId).map((t) => t.location).filter(Boolean),
+    );
+    if (state.location) visited.add(state.location);
+    const turnCount = db.prepare(
+      'SELECT COUNT(*) AS n FROM turns WHERE journey_id = ?',
+    ).get(args.journeyId).n;
+
+    const items = [];
+    const seenAssets = new Set();
+    const addPreset = (asset, title, subtitle) => {
+      if (!asset || seenAssets.has(asset)) return;
+      seenAssets.add(asset);
+      items.push({
+        id: `preset:${asset}`, kind: 'preset', asset,
+        title: title || asset, subtitle: subtitle ?? '',
+        deletable: false,
+      });
+    };
+    // The door and the reception were seen before the first scene.
+    addPreset(ui.threshold?.heroAsset, ui.threshold?.heroAlt, '门槛');
+    addPreset(ui.reception?.heroAsset, ui.reception?.heroAlt, '接待');
+    for (const v of ui.sceneVisuals ?? []) {
+      if (!v?.asset) continue;
+      const reached = v.locationPattern
+        ? [...visited].some((loc) => {
+          try { return new RegExp(v.locationPattern).test(loc); } catch { return false; }
+        })
+        : turnCount > 0;
+      if (reached) addPreset(v.asset, v.alt, '场景');
+    }
+    for (const c of engine.chatCharacters ? engine.chatCharacters(s) : []) {
+      const neutral = c.expressions?.neutral;
+      if (!neutral || engine.isChatExcluded?.(s, c.name)) continue;
+      const met = c.name === s?.pack?.reception?.character
+        || engine.hasMetCharacter?.(state, c.name);
+      if (met) addPreset(neutral, c.name, '设定图');
+    }
+    for (const img of db.prepare(
+      'SELECT character, mime, data, created_at FROM chat_images WHERE journey_id = ? ORDER BY created_at ASC',
+    ).all(args.journeyId)) {
+      items.push({
+        id: `baseline:${img.character}`, kind: 'baseline',
+        character: img.character, title: img.character, subtitle: '基准图',
+        dataUrl: dataUrlOf(img.mime, img.data), deletable: true,
+        createdAt: img.created_at,
+      });
+    }
+    const turnMeta = new Map(
+      db.prepare('SELECT turn_no, day, time_of_day, location, scene_title FROM turns WHERE journey_id = ?')
+        .all(args.journeyId).map((t) => [t.turn_no, t]),
+    );
+    for (const img of db.prepare(
+      'SELECT id, turn_no, mime, data, is_current, created_at FROM turn_images WHERE journey_id = ? ORDER BY turn_no ASC, created_at ASC',
+    ).all(args.journeyId)) {
+      const t = turnMeta.get(img.turn_no);
+      items.push({
+        id: img.id, kind: 'still', turnNo: img.turn_no,
+        title: t?.scene_title ? `《${t.scene_title}》` : (t?.location ?? ''),
+        subtitle: t
+          ? `第${t.day ?? 1}天 · ${phaseLabel(t.time_of_day)} · ${t.location ?? ''}`
+          : '',
+        current: img.is_current === 1,
+        dataUrl: dataUrlOf(img.mime, img.data), deletable: true,
+        createdAt: img.created_at,
+      });
+    }
+    return { items, imageAvailable: !!generateImage };
+  }
+
+  function deleteAlbumImage(args) {
+    const row = journeyRow(args.journeyId);
+    if (!row) throw new Error('这段旅程找不到了。');
+    if (args.kind === 'preset') throw new Error('预设图不能删。');
+    if (args.kind === 'baseline') {
+      const character = String(args.id ?? '').replace(/^baseline:/, '');
+      db.prepare('DELETE FROM chat_images WHERE journey_id = ? AND character = ?')
+        .run(args.journeyId, character);
+      return { ok: true };
+    }
+    if (args.kind === 'still') {
+      // Deleting the current still returns its scene to the
+      // placeholder; older copies stay in the album untouched.
+      db.prepare('DELETE FROM turn_images WHERE journey_id = ? AND id = ?')
+        .run(args.journeyId, String(args.id ?? ''));
+      return { ok: true };
+    }
+    throw new Error('这张图找不到了。');
+  }
+
   return {
+    chatPortrait,
+    generateStill,
+    async getAlbum(args) { return getAlbum(args); },
+    async deleteAlbumImage(args) { return deleteAlbumImage(args); },
     async getHome() {
       const journeys = db
         .prepare('SELECT * FROM journeys ORDER BY updated_at DESC')
@@ -603,7 +994,7 @@ function nowText(now, timezone) {
             id: row.id,
             guestName: state.player?.name ?? row.player_name ?? 'Guest',
             hat: state.player?.hat === 'black' ? 'black' : 'white',
-            identityLabel: identityLabel(state, identityLabels()),
+            identityLabel: identityLabel(state, identityLabels(), identityAliases()),
             day: state.day ?? 1,
             phase: phaseLabel(state.timeOfDay),
             location: state.location ?? '',
@@ -650,7 +1041,7 @@ function nowText(now, timezone) {
       if (args.turnId && sessionState.results?.[args.turnId]) {
         return sessionState.results[args.turnId];
       }
-      const draft = normalizeDraft(args.draft);
+      const draft = draftOf(args.draft);
       const receptionName = receptionCfg().character ?? 'Angela';
       const messages = engine.buildReceptionPrompt(seed(), {
         message,
@@ -686,7 +1077,7 @@ function nowText(now, timezone) {
         choices: (Array.isArray(out.choices) ? out.choices : []).slice(0, 4),
         readyToBoard: out.readyToBoard === true,
         impression: typeof out.impression === 'string' ? out.impression : '无',
-        draft: normalizeDraft(out.draft),
+        draft: draftOf(out.draft),
         sessionId,
       };
       if (args.turnId) {
@@ -706,11 +1097,12 @@ function nowText(now, timezone) {
       const guestName = String(args.guestName ?? '').trim() || 'Guest';
       const cfg = receptionCfg();
       const transition = typeof cfg.transition === 'object' && cfg.transition ? cfg.transition : {};
-      const identity = typeof args.identity === 'string' && args.identity
-        ? args.identity
-        : (cfg.defaultIdentity ?? 'guest');
+      const identity = canonIdentity(
+        typeof args.identity === 'string' && args.identity
+          ? args.identity
+          : (cfg.defaultIdentity ?? 'guest'));
       const templates = cfg.identityTemplates ?? {};
-      const template = templates[identity] ?? templates[identity === 'bounty-hunter' ? 'bounty' : ''] ?? null;
+      const template = templates[identity] ?? null;
       const label = template?.label ?? identityLabels()[identity] ?? identity;
       const hat = args.hat === 'black' ? 'black' : 'white';
       const outfitText = args.outfit ? String(args.outfit) : (template?.outfit ?? '');
@@ -835,7 +1227,8 @@ function nowText(now, timezone) {
         )
         .all(args.journeyId, args.beforeIdx, Math.min(args.limit ?? 20, 100))
         .reverse();
-      return { turns: rows.map(turnView) };
+      const ctx = stillContexts(args.journeyId, rows);
+      return { turns: rows.map((t) => turnView(t, ctx.get(t.turn_no))) };
     },
 
     async getChronicleTurns(args) {
@@ -890,6 +1283,20 @@ function nowText(now, timezone) {
              options_json, day, time_of_day, scene_title, location, created_at, state_gz
            FROM turns WHERE journey_id = ? AND turn_no <= ?`,
         ).run(id, args.journeyId, args.turnNo);
+        // Baseline portraits fork with the journey: same faces, no
+        // regeneration, and the two timelines never share a row.
+        db.prepare(
+          `INSERT INTO chat_images (journey_id, character, mime, data, prompt, created_at)
+           SELECT ?, character, mime, data, prompt, created_at
+           FROM chat_images WHERE journey_id = ?`,
+        ).run(id, args.journeyId);
+        // Stills up to the fork turn ride along (current and album
+        // copies alike); later scenes belong to the other timeline.
+        db.prepare(
+          `INSERT INTO turn_images (id, journey_id, turn_no, mime, data, prompt, is_current, created_at)
+           SELECT lower(hex(randomblob(16))), ?, turn_no, mime, data, prompt, is_current, created_at
+           FROM turn_images WHERE journey_id = ? AND turn_no <= ?`,
+        ).run(id, args.journeyId, args.turnNo);
         db.exec('COMMIT');
       } catch (err) {
         db.exec('ROLLBACK');
@@ -920,6 +1327,16 @@ function nowText(now, timezone) {
         ).run(randomUUID(), id, t.turn_no, t.client_turn_id, t.action, t.narration,
           t.options_json, t.day, t.time_of_day, t.scene_title, t.location, t.created_at);
       }
+      db.prepare(
+        `INSERT INTO chat_images (journey_id, character, mime, data, prompt, created_at)
+         SELECT ?, character, mime, data, prompt, created_at
+         FROM chat_images WHERE journey_id = ?`,
+      ).run(id, save.journey_id);
+      db.prepare(
+        `INSERT INTO turn_images (id, journey_id, turn_no, mime, data, prompt, is_current, created_at)
+         SELECT lower(hex(randomblob(16))), ?, turn_no, mime, data, prompt, is_current, created_at
+         FROM turn_images WHERE journey_id = ? AND turn_no <= ?`,
+      ).run(id, save.journey_id, save.turn_no);
       return detail(journeyRow(id));
     },
 
@@ -931,8 +1348,8 @@ function nowText(now, timezone) {
 
     async openChat(args) {
       const character = String(args.character ?? '').trim();
-      if (!engine.chatConfigFor?.(seed(), character)) {
-        throw new Error('这个世界里没有可以这样交谈的人。');
+      if (engine.isChatExcluded?.(seed(), character)) {
+        throw new Error('这个人还不能这样交谈。');
       }
       // Reception chat: before boarding there is no journey yet — the
       // chat binds to the reception session instead, and everything it
@@ -948,7 +1365,7 @@ function nowText(now, timezone) {
           args.reception.legacyAngela,
         );
         const sessionId = session?.id ?? randomUUID();
-        const draft = normalizeDraft(args.reception.draft);
+        const draft = draftOf(args.reception.draft);
         const state = receptionChatState(sessionState, draft, character);
         const scene = {
           day: state.day ?? 1,
@@ -965,6 +1382,8 @@ function nowText(now, timezone) {
           return {
             character, present: true, scene, sessionId,
             messages: rec.messages, opening: null,
+            portrait: portraitState(null, character),
+            identity: (seed()?.characters ?? []).find((c) => c.name === character)?.identity ?? '',
           };
         }
         const messages = engine.buildChatPrompt(state, seed(), {
@@ -989,11 +1408,16 @@ function nowText(now, timezone) {
           character, present: true, scene, sessionId,
           messages: engine.chatRecord(result.state, character).messages,
           opening: result.reply.segments,
+          portrait: portraitState(null, character),
+            identity: (seed()?.characters ?? []).find((c) => c.name === character)?.identity ?? '',
         };
       }
       const row = journeyRow(args.journeyId);
       if (!row) throw new Error('这段旅程找不到了。');
       const state = JSON.parse(row.state_json);
+      if (!engine.chatEligible?.(seed(), state, character)) {
+        throw new Error('这个人还不能这样交谈。');
+      }
       const scene = {
         day: state.day ?? 1,
         phase: phaseLabel(state.timeOfDay),
@@ -1009,6 +1433,8 @@ function nowText(now, timezone) {
         messages: engine.chatRecord(
           opening ? opening.state : state, character).messages,
         opening: opening ? opening.reply.segments : null,
+        portrait: portraitState(args.journeyId, character),
+        identity: (seed()?.characters ?? []).find((c) => c.name === character)?.identity ?? '',
       });
       const now = new Date();
       const storyMark = state.turn ?? 0;
@@ -1039,8 +1465,8 @@ function nowText(now, timezone) {
       const character = String(args.character ?? '').trim();
       const message = String(args.message ?? '').trim();
       if (!message) throw new Error('说点什么再送出去。');
-      if (!engine.chatConfigFor?.(seed(), character)) {
-        throw new Error('这个世界里没有可以这样交谈的人。');
+      if (engine.isChatExcluded?.(seed(), character)) {
+        throw new Error('这个人还不能这样交谈。');
       }
       if (args.reception) {
         if (character !== (receptionCfg().character ?? character)) {
@@ -1053,7 +1479,7 @@ function nowText(now, timezone) {
             args.reception.legacyAngela,
           );
           const sessionId = session?.id ?? randomUUID();
-          const draft = normalizeDraft(args.reception.draft);
+          const draft = draftOf(args.reception.draft);
           const state = receptionChatState(sessionState, draft, character);
           const scene = {
             day: state.day ?? 1,
@@ -1119,6 +1545,9 @@ function nowText(now, timezone) {
         const row = journeyRow(args.journeyId);
         if (!row) throw new Error('这段旅程找不到了。');
         const state = JSON.parse(row.state_json);
+        if (!engine.chatEligible?.(seed(), state, character)) {
+          throw new Error('这个人还不能这样交谈。');
+        }
         const rec = engine.chatRecord(state, character);
         // Idempotent by turnId: the guest line carries it; a resubmit
         // returns the reply that already landed instead of settling twice.
@@ -1184,6 +1613,8 @@ function nowText(now, timezone) {
     },
 
     async deleteJourney(args) {
+      db.prepare('DELETE FROM chat_images WHERE journey_id = ?').run(args.journeyId);
+      db.prepare('DELETE FROM turn_images WHERE journey_id = ?').run(args.journeyId);
       db.prepare('DELETE FROM turns WHERE journey_id = ?').run(args.journeyId);
       db.prepare('DELETE FROM pending_turns WHERE journey_id = ?').run(args.journeyId);
       db.prepare('UPDATE reception_sessions SET journey_id = NULL WHERE journey_id = ?')

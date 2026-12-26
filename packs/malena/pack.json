@@ -67,7 +67,11 @@
           "gapMinutes": 30
         }
       }
-    ]
+    ],
+    "exclude": [
+      "Renato"
+    ],
+    "portraitStyle": "电影感写实，1941 年西西里小镇的烈日与石板街道，衣着贴合档案设定。"
   },
   "theme": {
     "file": "theme.json",

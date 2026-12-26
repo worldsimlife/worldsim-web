@@ -34,7 +34,7 @@ copy('packages/engine', 'engine');
 // theme.css). Deployment adapters (api.ts, main.tsx, pack-assets.ts,
 // shims/) are NOT synced: the space provides its own typed-action client,
 // SDK root, and asset mapping (pack asset files -> imported images).
-for (const f of ['App.tsx', 'Reception.tsx', 'Chronicle.tsx', 'Chat.tsx', 'pack-ui.ts', 'theme.css', 'globals.d.ts']) {
+for (const f of ['App.tsx', 'Reception.tsx', 'Chronicle.tsx', 'Chat.tsx', 'pack-ui.ts', 'theme.css', 'zoom.ts', 'globals.d.ts']) {
   copy(`packages/web/src/${f}`, `web/src/${f}`);
 }
 copy(`packs/${pack}/assets`, `packs/${pack}/assets`);

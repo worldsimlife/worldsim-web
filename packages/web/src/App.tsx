@@ -9,6 +9,9 @@ import {
   type PackUi,
 } from "./pack-ui";
 import { packAssetUrl } from "./pack-assets";
+import {
+  DOUBLE_TAP_SCALE, IDENTITY_VIEW, clampView, pinchView, zoomAt, type ZoomView,
+} from "./zoom";
 import { ReceptionView } from "./Reception";
 import { Chronicle } from "./Chronicle";
 import { ChatView } from "./Chat";
@@ -466,20 +469,240 @@ function SaveRow({
 /* ================= 叙事舞台 =================
    叙事是中心；世界状态收在右上角的抽屉里，不与故事抢层级。 */
 
-type WorldTab = "relationships" | "conflicts" | "chronicle" | "saves" | "journey";
+type WorldTab = "relationships" | "conflicts" | "chronicle" | "album" | "saves" | "journey";
 
 /* 场景视觉与场景/时间自适应主题由 pack 配置驱动（pack-ui.ts）：
    地点→素材映射、14 套场景主题、规则顺序都在 pack 的 theme.json ui 里，
    骨架只按规则解析。主题只换 CSS 变量，切换时颜色渐变。 */
 
+/** 全屏看原图：完整不裁切，不叠加其他元素（重新生成/删除仍在原位置）。
+ *  自由缩放：双指捏合缩放、缩放后拖动平移、双击在 1x/2x 间切换、
+ *  桌面滚轮缩放（几何见 zoom.ts，剧照与相册共用）。
+ *  交互不冲突：未缩放时点任意处退出（等一个双击窗，× 立即退出）；
+ *  缩放状态下拖动平移、点击不退出（× 仍可退出）；缩回 1x 恢复点击退出。 */
+function FullscreenImage({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
+  const [view, setView] = useState<ZoomView>(IDENTITY_VIEW);
+  const [animating, setAnimating] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const gesture = useRef<{
+    startView: ZoomView;
+    startMid: { x: number; y: number };
+    startDist: number;
+    last: { x: number; y: number };
+    downTime: number;
+    downPos: { x: number; y: number };
+    moved: number;
+    pinched: boolean;
+  } | null>(null);
+  const lastTap = useRef<{ time: number; x: number; y: number } | null>(null);
+  const closeTimer = useRef<number | null>(null);
+
+  const cancelPendingClose = () => {
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  };
+  const sizes = () => ({
+    image: {
+      width: imgRef.current?.offsetWidth ?? 0,
+      height: imgRef.current?.offsetHeight ?? 0,
+    },
+    container: {
+      width: containerRef.current?.clientWidth ?? 0,
+      height: containerRef.current?.clientHeight ?? 0,
+    },
+  });
+  const localPoint = (e: { clientX: number; clientY: number }) => {
+    const r = containerRef.current?.getBoundingClientRect();
+    return { x: e.clientX - (r?.left ?? 0), y: e.clientY - (r?.top ?? 0) };
+  };
+  const twoPointers = () => {
+    const [a, b] = [...pointers.current.values()];
+    return {
+      mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+      dist: Math.hypot(a.x - b.x, a.y - b.y),
+    };
+  };
+
+  // 滚轮缩放要 preventDefault 拦页面滚动，React 合成事件是 passive 的，
+  // 必须原生挂载。Esc 退出同理挂 window。
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      cancelPendingClose();
+      setAnimating(false);
+      const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      const { image, container } = sizes();
+      const r = el.getBoundingClientRect();
+      const point = { x: e.clientX - r.left, y: e.clientY - r.top };
+      setView((v) => zoomAt(v, point, v.scale * Math.exp(-delta * 0.0015), image, container));
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    window.addEventListener("keydown", onKey);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      window.removeEventListener("keydown", onKey);
+      cancelPendingClose();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onClose]);
+
+  const handleTap = (point: { x: number; y: number }) => {
+    const now = performance.now();
+    const prev = lastTap.current;
+    if (prev && now - prev.time < 320 && Math.hypot(point.x - prev.x, point.y - prev.y) < 48) {
+      lastTap.current = null;
+      cancelPendingClose();
+      setAnimating(true);
+      const { image, container } = sizes();
+      setView((v) => (v.scale > 1
+        ? IDENTITY_VIEW
+        : zoomAt(v, point, DOUBLE_TAP_SCALE, image, container)));
+      return;
+    }
+    lastTap.current = { time: now, ...point };
+    if (viewRef.current.scale <= 1) {
+      // 等双击窗再退出：窗内第二下是双击放大，不是退出。
+      cancelPendingClose();
+      closeTimer.current = window.setTimeout(onClose, 300);
+    }
+    // 缩放状态下单击不退出。
+  };
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    cancelPendingClose();
+    setAnimating(false);
+    try {
+      containerRef.current?.setPointerCapture(e.pointerId);
+    } catch { /* 指针已释放时忽略 */ }
+    const point = localPoint(e);
+    pointers.current.set(e.pointerId, point);
+    if (pointers.current.size === 1) {
+      gesture.current = {
+        startView: viewRef.current,
+        startMid: point,
+        startDist: 0,
+        last: point,
+        downTime: performance.now(),
+        downPos: point,
+        moved: 0,
+        pinched: false,
+      };
+    } else if (pointers.current.size === 2 && gesture.current) {
+      // 第二指落下：以当前视图重定捏合基线，避免跳变。
+      const { mid, dist } = twoPointers();
+      gesture.current.pinched = true;
+      gesture.current.startView = viewRef.current;
+      gesture.current.startMid = mid;
+      gesture.current.startDist = dist;
+    }
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const g = gesture.current;
+    if (!g || !pointers.current.has(e.pointerId)) return;
+    const point = localPoint(e);
+    pointers.current.set(e.pointerId, point);
+    g.moved = Math.max(g.moved, Math.hypot(point.x - g.downPos.x, point.y - g.downPos.y));
+    const { image, container } = sizes();
+    if (pointers.current.size >= 2) {
+      const { mid, dist } = twoPointers();
+      setView(pinchView(g.startView, g.startMid, mid, g.startDist, dist, image, container));
+    } else if (viewRef.current.scale > 1) {
+      const dx = point.x - g.last.x;
+      const dy = point.y - g.last.y;
+      setView((v) => clampView({ ...v, x: v.x + dx, y: v.y + dy }, image, container));
+    }
+    g.last = point;
+  };
+
+  const onPointerEnd = (e: React.PointerEvent) => {
+    const g = gesture.current;
+    pointers.current.delete(e.pointerId);
+    if (!g) return;
+    if (pointers.current.size === 1) {
+      // 捏合松开一指：剩余指重定平移基线，避免跳变；本次手势不算点按。
+      const [remaining] = [...pointers.current.values()];
+      g.startView = viewRef.current;
+      g.last = remaining;
+      g.downPos = remaining;
+      return;
+    }
+    if (pointers.current.size > 0) return;
+    gesture.current = null;
+    const isTap = !g.pinched
+      && performance.now() - g.downTime < 350
+      && g.moved < 12;
+    if (isTap) handleTap(localPoint(e));
+  };
+
+  const zoomed = view.scale > 1;
+  return (
+    <div
+      ref={containerRef}
+      className={`fixed inset-0 z-[70] flex touch-none select-none items-center justify-center overflow-hidden bg-black/95 ${zoomed ? "cursor-grab active:cursor-grabbing" : "cursor-zoom-in"}`}
+      role="dialog"
+      aria-label={alt}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerEnd}
+      onPointerCancel={onPointerEnd}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <img
+        ref={imgRef}
+        src={src}
+        alt={alt}
+        draggable={false}
+        onTransitionEnd={() => setAnimating(false)}
+        style={{
+          transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
+          transition: animating ? "transform 220ms ease" : "none",
+        }}
+        className="max-h-full max-w-full object-contain will-change-transform"
+      />
+      <button
+        type="button"
+        aria-label="关闭"
+        onPointerDown={(e) => e.stopPropagation()}
+        onPointerUp={(e) => e.stopPropagation()}
+        onClick={() => {
+          cancelPendingClose();
+          onClose();
+        }}
+        className="absolute right-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/40 text-xl text-[#f5ecdc]/90 backdrop-blur transition-colors hover:bg-black/60"
+      >
+        ×
+      </button>
+    </div>
+  );
+}
+
 /** 单幕叙事：memo 化，输入框打字、新幕追加时已渲染的幕次不重排。 */
 const TurnArticle = memo(function TurnArticle({
   turn,
   latest,
+  imageAvailable,
+  stillBusy,
+  onGenerateStill,
 }: {
   turn: Turn;
   latest: boolean;
+  imageAvailable: boolean;
+  stillBusy: boolean;
+  onGenerateStill: (turnNo: number, regenerate: boolean) => void;
 }) {
+  const [stillFullscreen, setStillFullscreen] = useState(false);
   return (
     <article className={`scroll-mt-28 ${latest ? "fade-up" : ""}`} data-turn-idx={turn.idx}>
       {turn.playerAction && (
@@ -495,6 +718,52 @@ const TurnArticle = memo(function TurnArticle({
           {para.trim()}
         </p>
       ))}
+      {/* 剧照在文末：读完这一幕再决定留不留，不打断正文。
+          已生成的直接显示；占位只在换场景的新幕与最新幕
+          （服务端 stillOffer 定），不支持生图时服务端不给占位，
+          这里也不渲染任何入口。编年史不放剧照。 */}
+      {turn.still ? (
+        <figure className="relative mb-5 mt-1 overflow-hidden rounded-[var(--radius)]">
+          <img
+            src={turn.still.dataUrl}
+            alt={`${turn.location}《${turn.sceneTitle}》剧照`}
+            onClick={() => setStillFullscreen(true)}
+            className="aspect-[16/9] w-full cursor-zoom-in object-cover"
+          />
+          {stillFullscreen && (
+            <FullscreenImage
+              src={turn.still.dataUrl}
+              alt={`${turn.location}《${turn.sceneTitle}》剧照`}
+              onClose={() => setStillFullscreen(false)}
+            />
+          )}
+          {imageAvailable && (
+            <button
+              type="button"
+              disabled={stillBusy}
+              onClick={() => onGenerateStill(turn.idx, true)}
+              className="absolute bottom-2.5 right-2.5 rounded-full bg-black/35 px-3 py-1 text-xs text-[#f5ecdc]/90 backdrop-blur transition-colors hover:bg-black/55 disabled:opacity-70"
+            >
+              {stillBusy ? <span className="pulse-dot">重新生成中…</span> : "重新生成"}
+            </button>
+          )}
+        </figure>
+      ) : turn.stillOffer ? (
+        /* 占位只是一行虚线小字条，不预留图片高度、不打断阅读；
+           点击生成中才展开成 16/9 区域承接即将出现的图。 */
+        <button
+          type="button"
+          disabled={stillBusy}
+          onClick={() => onGenerateStill(turn.idx, false)}
+          className={`mb-5 mt-1 flex w-full items-center justify-center rounded-[var(--radius)] border border-dashed border-[var(--border)] font-serif text-[13px] tracking-[0.2em] text-[var(--dim)] transition-all duration-500 hover:border-[var(--accent)] hover:text-[var(--text)] disabled:opacity-80 ${
+            stillBusy
+              ? "aspect-[16/9] bg-gradient-to-br from-[var(--surface-2)]/60 to-[var(--bg)]"
+              : "py-2.5"
+          }`}
+        >
+          {stillBusy ? <span className="pulse-dot">正在为这一幕留剧照…</span> : "为这一幕留一张剧照"}
+        </button>
+      ) : null}
     </article>
   );
 });
@@ -520,6 +789,37 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
   // 聊天对象：顶栏按当前场景匹配（见下方 presentChatTargets），
   // 关系页则点谁聊谁；null 表示没打开。
   const [chatTarget, setChatTarget] = useState<string | null>(null);
+  // 剧照生成状态按幕隔离：多个占位可同时生成，各自的忙碌态互不
+  // 覆盖、互不清零（单值状态会让先点的占位提前恢复可点、后返回
+  // 的把还在生成的清掉）。结果同样按 vars.turnNo 落位。
+  const [stillBusyTurns, setStillBusyTurns] = useState<ReadonlySet<number>>(new Set());
+  const generateStill = useMutation({
+    mutationFn: (vars: { turnNo: number; regenerate: boolean }) =>
+      api.generateStill({ journeyId, ...vars }),
+    onMutate: (vars) =>
+      setStillBusyTurns((prev) => new Set(prev).add(vars.turnNo)),
+    onSuccess: (data, vars) => {
+      queryClient.setQueryData<Detail>(["journey", journeyId], (old) =>
+        old
+          ? {
+              ...old,
+              turns: old.turns.map((t) =>
+                t.idx === vars.turnNo
+                  ? { ...t, still: { id: data.still.id, dataUrl: data.still.dataUrl }, stillOffer: false }
+                  : t,
+              ),
+            }
+          : old,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["album", journeyId] });
+    },
+    onSettled: (_data, _error, vars) =>
+      setStillBusyTurns((prev) => {
+        const next = new Set(prev);
+        next.delete(vars.turnNo);
+        return next;
+      }),
+  });
   const [chatMenuOpen, setChatMenuOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const resumedTurnRef = useRef<string | null>(null);
@@ -833,12 +1133,11 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
   const busy = pending !== null;
   const theme = resolveSceneTheme(ui, journey.location, journey.phase);
   // 顶栏「聊聊」跟随当前场景：此刻在场（正对话或同行）且配了聊天
-  // 素材的人才是对象，不指向配置里的默认那位。排序把最新一幕里
+  // 见过面的人都是对象，不指向配置里的默认那位。排序把最新一幕里
   // 最后被提到的排前面——多半正是刚开口/正对着你的对话对象，
   // 其余同行者随后；只有一位直接进，多位点开选人，眼前没有可聊
   // 的人就不显示（想找不在场的人，关系页有各自的入口）。
-  const presentChatTargets = ui.chat
-    ? detail.data.state.relationships
+  const presentChatTargets = detail.data.state.relationships
         .filter((r) => r.chat && r.present)
         .map((r) => ({
           name: r.name,
@@ -848,8 +1147,7 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
             lastTurn?.narrative.lastIndexOf(r.name.split(" ")[0] ?? r.name) ?? -1,
           ),
         }))
-        .sort((a, b) => b.mentionedAt - a.mentionedAt || b.affinity - a.affinity)
-    : [];
+        .sort((a, b) => b.mentionedAt - a.mentionedAt || b.affinity - a.affinity);
 
   return (
     // overflow-anchor 关掉：内容变高时浏览器不要自作主张把视野
@@ -877,7 +1175,7 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
             第{journey.day}天 · {journey.phase} · {journey.location}
           </p>
           <span className="relative flex shrink-0 items-center gap-2">
-            {ui.chat && presentChatTargets.length > 0 && (
+            {presentChatTargets.length > 0 && (
               <button
                 type="button"
                 aria-haspopup={presentChatTargets.length > 1 ? "menu" : undefined}
@@ -986,7 +1284,15 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
           </div>
         )}
         {turns.map((turn, i) => (
-          <TurnArticle key={turn.id} turn={turn} latest={i === turns.length - 1} />
+          <TurnArticle
+            key={turn.id}
+            turn={turn}
+            latest={i === turns.length - 1}
+            imageAvailable={detail.data.imageAvailable}
+            stillBusy={stillBusyTurns.has(turn.idx)}
+            onGenerateStill={(turnNo, regenerate) =>
+              generateStill.mutate({ turnNo, regenerate })}
+          />
         ))}
 
         {pendingAction && (
@@ -1077,6 +1383,7 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
       {worldOpen && (
         <WorldDrawer
           ui={ui}
+          packId={packId}
           journey={journey}
           detail={detail.data}
           onClose={() => setWorldOpen(false)}
@@ -1088,7 +1395,7 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
           onForked={onForked}
         />
       )}
-      {chatTarget && ui.chat && (
+      {chatTarget && (
         <ChatView
           ui={ui}
           packId={packId}
@@ -1109,11 +1416,13 @@ const WORLD_TABS: [WorldTab, string][] = [
   ["relationships", "关系"],
   ["conflicts", "冲突"],
   ["chronicle", "编年史"],
+  ["album", "相册"],
   ["journey", "旅程"],
 ];
 
 function WorldDrawer({
   ui,
+  packId,
   journey,
   detail,
   onClose,
@@ -1122,6 +1431,7 @@ function WorldDrawer({
   onForked,
 }: {
   ui: PackUi;
+  packId: string;
   journey: Journey;
   detail: Detail;
   onClose: () => void;
@@ -1358,7 +1668,7 @@ function WorldDrawer({
                           {r.lastEncounter.phase}，《{r.lastEncounter.sceneTitle}》那一幕。
                         </p>
                       ) : null}
-                      {r.chat && ui.chat && (
+                      {r.chat && (
                         <button
                           type="button"
                           onClick={() => onChat(r.name)}
@@ -1596,6 +1906,8 @@ function WorldDrawer({
           </div>
         )}
 
+        {tab === "album" && <AlbumView packId={packId} journeyId={journey.id} />}
+
         {tab === "journey" && (
           <div className="pb-8 pt-5">
             <p className="font-serif text-lg font-bold">
@@ -1732,6 +2044,125 @@ function WorldDrawer({
         )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/* ================= 相册 =================
+   预设图（到过/见过才露）、生成基准图、全部剧照（含被重新生成
+   替换下来的旧图）。除预设外都可删：删当前剧照该幕回占位，
+   删基准图下次开聊回占位再生成。 */
+
+type Album = ApiResponse<typeof api, "getAlbum">;
+type AlbumItem = Album["items"][number];
+
+const ALBUM_GROUPS: [AlbumItem["kind"], string][] = [
+  ["still", "剧照"],
+  ["baseline", "基准图"],
+  ["preset", "预设图"],
+];
+
+function AlbumView({ packId, journeyId }: { packId: string; journeyId: string }) {
+  const queryClient = useQueryClient();
+  const album = useQuery({
+    queryKey: ["album", journeyId],
+    queryFn: () => api.getAlbum({ journeyId }),
+  });
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [fullscreen, setFullscreen] = useState<{ src: string; alt: string } | null>(null);
+  const remove = useMutation({
+    mutationFn: (item: AlbumItem) =>
+      api.deleteAlbumImage({ journeyId, kind: item.kind, id: item.id }),
+    onSuccess: () => {
+      setConfirmDelete(null);
+      void queryClient.invalidateQueries({ queryKey: ["album", journeyId] });
+      void queryClient.invalidateQueries({ queryKey: ["journey", journeyId] });
+    },
+  });
+
+  if (album.isPending) {
+    return <p className="py-8 text-center font-serif text-sm text-[var(--dim)]">正在翻开相册…</p>;
+  }
+  if (album.isError || !album.data) {
+    return <p className="py-8 text-center font-serif text-sm text-[var(--dim)]">相册一时翻不开。</p>;
+  }
+  const items = album.data.items;
+  if (items.length === 0) {
+    return (
+      <p className="py-8 text-center font-serif text-sm text-[var(--dim)]">
+        相册还空着。走过的地方、见过的人，会慢慢留在这里。
+      </p>
+    );
+  }
+  return (
+    <div className="pb-8 pt-5">
+      {fullscreen && (
+        <FullscreenImage src={fullscreen.src} alt={fullscreen.alt} onClose={() => setFullscreen(null)} />
+      )}
+      {ALBUM_GROUPS.map(([kind, label]) => {
+        const group = items.filter((i) => i.kind === kind);
+        if (group.length === 0) return null;
+        return (
+          <section key={kind} className="mb-8">
+            <h3 className="mb-3 text-xs tracking-[0.4em] text-[var(--dim)]">{label}</h3>
+            <div className="grid grid-cols-2 gap-3">
+              {group.map((item) => {
+                const src = item.dataUrl ?? packAssetUrl(packId, item.asset) ?? "";
+                const confirming = confirmDelete === item.id;
+                return (
+                  <figure key={item.id} className="overflow-hidden rounded-[var(--radius)] bg-[var(--surface)]">
+                    <img
+                      src={src}
+                      alt={item.title}
+                      loading="lazy"
+                      onClick={() => src && setFullscreen({ src, alt: item.title })}
+                      className={kind === "still"
+                        ? "aspect-[16/9] w-full cursor-zoom-in object-cover"
+                        : "aspect-[4/5] w-full cursor-zoom-in object-cover object-top"}
+                    />
+                    <figcaption className="px-3 py-2.5">
+                      <p className="truncate font-serif text-[13px]">{item.title}</p>
+                      <p className="mt-0.5 truncate text-xs text-[var(--dim)]">
+                        {item.subtitle}
+                        {item.kind === "still" && !item.current ? " · 已替换" : ""}
+                      </p>
+                      {item.deletable && (
+                        confirming ? (
+                          <span className="mt-1.5 flex gap-3 text-xs">
+                            <button
+                              type="button"
+                              disabled={remove.isPending}
+                              onClick={() => remove.mutate(item)}
+                              className="font-bold text-[var(--blood)] underline underline-offset-4 disabled:opacity-60"
+                            >
+                              确定删除
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDelete(null)}
+                              className="text-[var(--dim)] underline underline-offset-4"
+                            >
+                              算了
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDelete(item.id)}
+                            className="mt-1.5 text-xs text-[var(--dim)] underline-offset-4 hover:text-[var(--blood)] hover:underline"
+                          >
+                            删除
+                          </button>
+                        )
+                      )}
+                    </figcaption>
+                  </figure>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
     </div>
   );
 }

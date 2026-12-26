@@ -58,6 +58,13 @@
   <img src="docs/screenshots/westworld-chronicle-fork.jpg" width="32%" alt="编年史：从这一幕分叉出新旅程" />
 </p>
 
+**剧照与相册**——读完一幕，文末一行小字问你要不要为这一幕留一张剧照；点击才生成，不打断阅读，多个占位可以同时生成、各落各幕。生成的图收进世界抽屉的相册：剧照、角色基准图、到过见过才露面的预设图三组，点击任意一张全屏看原图。仓库版生图会把在场角色的设定图作为参考图喂给模型锚定脸与衣着；Muse 空间版的生图工具没有参考图入口，靠档案外貌逐项写进描述锚定，贴合度以实机为准。
+
+<p>
+  <img src="docs/screenshots/westworld-still.jpg" width="32%" alt="剧情文末的剧照：Angela 在站台回头" />
+  <img src="docs/screenshots/westworld-album.jpg" width="32%" alt="相册页签：剧照、基准图与预设图" />
+</p>
+
 ## 快速开始
 
 需要 Node ≥ 22。服务端零第三方依赖（内置 `node:sqlite`）；前端 React + Tailwind，首次运行前构建一次。
@@ -72,6 +79,8 @@ npm run build-web   # 首次：安装前端依赖并构建
 npm start
 # 打开 http://localhost:8787
 ```
+
+你配的 API 若同时支持生图，加一行 `IMAGE_MODEL=<生图模型名>`，剧照与角色基准图就自动可用（同端点同 key，不用第二套配置）；不支持生图（如 DeepSeek）什么都不用加，界面不出现生成占位。另配一家生图 API 是高级设置，见后文。
 
 切换世界：`WORLDSIM_PACK=malena npm start`（默认 `westworld`）。
 
@@ -96,6 +105,42 @@ npm start
 | `LLM_API_KEY` | 你的 key，只存本地环境 |
 | `LLM_TIMEOUT_MS` | 可选，默认 120000 |
 | `LLM_MAX_TOKENS` | 可选（Anthropic），默认 8192 |
+
+## 角色聊天与基准图
+
+见过面的角色都能聊——顶栏按当前场景在场者匹配，关系页点谁聊谁（不在身边是远程私聊）；好感不设门槛，敌对角色的态度由她自己演。pack 在 `chat.characters` 里给少数角色配预设表情套，其余角色用默认排版层（时段氛围 + 名字大字）；`chat.exclude` 名单里的人（如未成年角色）任何入口都不能聊。
+
+可选配文生图：无预设形象的角色聊天时，默认层上有低调的生成占位，点了才按其档案外貌生成一张基准图覆盖默认层，缓存在该旅程里（分叉随行），失败占位留着可再点。未配置文生图则没有占位，一直用默认层。
+
+生图默认跟随叙事 LLM 的配置：API 支持生图时加一行 `IMAGE_MODEL` 即可，不支持就自动关闭、不出现占位。另配一家生图 API 的协议与变量见「高级设置」。
+
+## 剧照与相册
+
+生图可用时，主叙事里切换场景的新幕与最新幕文末有低调占位「为这一幕留一张剧照」，点了原地生成、原地显示，之后翻到这一幕直接看图；同一场景的中间幕不放占位，编年史不放剧照。生成时把该幕场景、时段与 pack 风格组进提示词，在场人物逐人锚定：档案「外貌」段全文（脸型、发型发色、衣着的颜色/领型/露背款式/材质）加「整体形象」段里的衣着句，逐项照设定画、不改色换款；画面只出现列出的人物、不加路人，玩家不露脸。provider 支持参考图时还会带上角色设定图与场景预设图保持一致（角色优先，超上限先截场景图）；`chat.exclude` 名单里的人不进画面描述。已生成的剧照可重新生成，新图替换显示、旧图留在相册。
+
+世界抽屉的「相册」收预设图（到过的场景、见过角色的设定图才出现）、基准图与全部剧照，按旅程归属、分叉随行。除预设图外都可删除：删当前剧照该幕回到占位，删基准图下次开聊回到占位。生图不可用时没有占位与入口，已生成的图照常在相册与幕上显示。
+
+## 高级设置
+
+### 另配生图 API
+
+默认一套配置就够：叙事 LLM 是 OpenAI 兼容协议、且你加了 `IMAGE_MODEL`（生图模型名与叙事模型不同，这是唯一要多写的一行），生图就用同一端点、同一 key 按 OpenAI Images 协议走，参考图照常带。没加 `IMAGE_MODEL`、或叙事 API 本身没有生图接口（DeepSeek、Anthropic），生图静默关闭：不报错、不出现占位。`IMAGE_PROVIDER=none` 可强制关闭。
+
+只有叙事与生图要用两家 API 时才需要下面的扩展配置。`IMAGE_PROVIDER` 按协议选适配器；`IMAGE_BASE_URL` / `IMAGE_API_KEY` 缺省继承叙事 LLM 的端点与 key（同一家账号时不用重复填），另配一家时填它自己的：
+
+| `IMAGE_PROVIDER` | 协议 | `IMAGE_BASE_URL` | 参考图 | 示例模型 |
+|---|---|---|---|---|
+| `openai-images`（别名 `openai` / `openai-compatible`，旧配置不用改） | OpenAI Images：无参考图走 `/images/generations`，带参考图走 `/images/edits` multipart | 缺省 `https://api.openai.com/v1` | 最多 4 张 | `gpt-image-2.6-flare` |
+| `generations-image` | `/images/generations` JSON，参考图放 `image: [dataURL, …]`（火山方舟 Seedream、阿里百炼千问兼容模式） | 无官方缺省：方舟 `https://ark.cn-beijing.volces.com/api/v3`；百炼 `https://dashscope.aliyuncs.com/compatible-mode/v1`（叙事 LLM 同为 OpenAI 兼容端点时可继承 `LLM_BASE_URL` 不填） | 默认最多 3 张（千问编辑模型上限低；Seedream 可用 `IMAGE_MAX_REFERENCES` 调高） | `doubao-seedream-4-0-250828` / `qwen-image-edit-plus` |
+| `siliconflow` | 硅基流动 `/images/generations`，参考图 `images: [{url}]`、尺寸字段 `image_size` | 缺省 `https://api.siliconflow.cn/v1` | 默认最多 1 张 | `Qwen/Qwen-Image-Edit` |
+| `gemini` | Gemini Interactions API `/interactions`，`x-goog-api-key` 头，文图块输入，尺寸换算成 `aspect_ratio` | 缺省 `https://generativelanguage.googleapis.com/v1beta` | 最多 4 张 | `gemini-3-pro-image-preview` |
+| `mock` / `none` | mock 出 1×1 占位图供冒烟；`none` 强制关闭（不设则按叙事配置推导，见上） | — | — | — |
+
+其余变量：`IMAGE_MODEL`（显式配 `IMAGE_PROVIDER` 时必填，示例模型以各家现行文档为准；注意带参考图时模型本身要支持图片编辑）、`IMAGE_API_KEY`、`IMAGE_SIZE`（默认 `1024x1536` 竖幅基准图，剧照自动用横幅）、`IMAGE_MAX_REFERENCES`（覆盖协议默认参考图上限）、`IMAGE_EXTRA_BODY`（JSON 对象，合并进每次请求体，逃生舱：如方舟关水印 `{"watermark":false}`——Seedream 默认带水印、百炼千问默认不带、Gemini 有不可见 SynthID 水印关不掉、OpenAI 无可见水印）、`IMAGE_TIMEOUT_MS`（默认 180000）。
+
+参考图按「在场角色设定图优先、场景图最后」的顺序截断到上限；provider 以 400/404/405/422 拒绝参考图时自动回落纯文本 prompt 重试一次并在服务端日志留一行，鉴权/限流/5xx 等错误直接失败不掩盖。
+
+**未实测说明**：以上真实 provider 的请求形状按各家公开文档实现，仓库内只有假 fetch 单测覆盖（请求形状、响应解析、截断、回落分类），构建环境没有各家 key，未做真实调用验证；字段级细节（尤其 Gemini Interactions 与硅基流动的参考图字段）以你带 key 实测为准，偏差可用 `IMAGE_EXTRA_BODY` 先行绕过。
 
 ## 部署与安全
 
@@ -126,18 +171,20 @@ tools/
 
 ## 做自己的世界
 
-一个 pack 就是一个世界：角色档案、区域、世界设定、主题与素材、接待配置（迎宾员、职业模板、开场）。复制 `packs/westworld` 改内容，或用 `tools/pack-import` 从上游 [WorldSim](https://github.com/worldsimlife/worldsim) 的世界目录导入生成。界面骨架只读 pack 配置，换世界不用改代码。
+一个 pack 就是一个世界：角色档案、区域、世界设定、主题与素材、接待配置（迎宾员、职业模板、开场）。复制 `packs/westworld` 改内容，或用 `tools/pack-import` 从上游 [WorldSim](https://github.com/worldsimlife/worldsim) 的世界目录导入生成。界面骨架只读 pack 配置，换世界不用改代码。配置单一源头：接待/聊天/引擎法则改 `pack.json`、主题文案改 `theme.json`，改完即生效；`seed.json` 只有导入器打包的档案节，改档案源文件才重跑导入。完整指南见 [docs/CREATING-A-WORLD.md](docs/CREATING-A-WORLD.md)（含从 SillyTavern 角色卡与世界书迁移的对照表）。
 
 ## 在 Muse 里建空间
 
 这个仓库也可以作为 Muse 空间的源码：引擎与界面直接复用，服务端 actions 契约（`packages/server/src/ui-actions.js`）就是空间 actions 的形状，存储换成空间数据库、模型调用换成空间 inference 即可。把下面这句发给你的 Muse，就能用这个仓库建出西部世界（或换成 malena 建西西里的美丽传说）空间：
 
-> 用 https://github.com/worldsimlife/worldsim-web 创建西部世界空间（启用 westworld 世界）：引擎、界面与素材复用仓库的，存储换空间数据库、模型调用换空间 inference。
+```text
+用 https://github.com/worldsimlife/worldsim-web 创建西部世界空间（启用 westworld 世界）：引擎、界面与素材复用仓库的，存储换空间数据库、模型调用换空间 inference。
+```
 
 ## 测试
 
 ```sh
-npm test        # 引擎与 LLM 适配单测
+npm test        # 引擎、LLM 适配与服务端 pack 组装单测
 npm run smoke   # 全管线冒烟（mock 模型）
 ```
 

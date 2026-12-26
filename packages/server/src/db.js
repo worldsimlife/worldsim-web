@@ -65,6 +65,35 @@ export function openDb(dataDir) {
       updated_at TEXT NOT NULL
     );
 
+    -- One generated baseline portrait per character per journey. Kept
+    -- out of state_json so turn snapshots stay small; forks copy rows.
+    CREATE TABLE IF NOT EXISTS chat_images (
+      journey_id TEXT NOT NULL REFERENCES journeys(id) ON DELETE CASCADE,
+      character TEXT NOT NULL,
+      mime TEXT NOT NULL,
+      data BLOB NOT NULL,
+      prompt TEXT,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (journey_id, character)
+    );
+
+    -- Scene stills （剧照）: generated images bound to one turn of one
+    -- journey. Regeneration inserts a new current row; the replaced
+    -- image stays (is_current = 0) for the album until deleted there.
+    -- Kept out of state_json; forks copy rows up to the fork turn.
+    CREATE TABLE IF NOT EXISTS turn_images (
+      id TEXT PRIMARY KEY,
+      journey_id TEXT NOT NULL REFERENCES journeys(id) ON DELETE CASCADE,
+      turn_no INTEGER NOT NULL,
+      mime TEXT NOT NULL,
+      data BLOB NOT NULL,
+      prompt TEXT,
+      is_current INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS turn_images_journey
+      ON turn_images (journey_id, turn_no);
+
     CREATE TABLE IF NOT EXISTS pending_turns (
       id TEXT PRIMARY KEY,
       journey_id TEXT NOT NULL REFERENCES journeys(id) ON DELETE CASCADE,

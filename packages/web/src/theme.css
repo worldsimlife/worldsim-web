@@ -94,6 +94,25 @@
 @media (prefers-reduced-motion: reduce) {
   .expr-fade { animation: none; }
 }
+.portrait-fade { animation: portrait-fade 900ms ease both; }
+/* 无表情套时的表情文字：与表情图同一节奏交叉淡化（约 800ms）。 */
+.emotion-line-in { animation: emotionLineIn 0.8s ease both; }
+.emotion-line-out { animation: emotionLineOut 0.8s ease both; }
+@keyframes emotionLineIn {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes emotionLineOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .emotion-line-in, .emotion-line-out { animation: none; }
+}
+@keyframes portrait-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .portrait-fade { animation: none; }
+}
 
 @keyframes pulseDot {
   0%, 100% { opacity: 0.25; }

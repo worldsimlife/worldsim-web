@@ -7,7 +7,8 @@ import { asStringArray } from './util.js';
 /**
  * Build the initial journey state from a pack seed.
  *
- * Seed shape (produced by pack-import):
+ * Seed shape (assembled in memory by the server: archive sections from
+ * seed.json, .pack from pack.json, .pack.theme from theme.json):
  *   { pack: { id, name, reception: { character, initialScene, ... }, theme },
  *     settingPublic,
  *     characters: [{ name, identity, tier, publicArchive, engineArchive }],

@@ -28,9 +28,9 @@ node tools/pack-import/import.js ~/workspace/custom-skills/worldsim/worlds/westw
 
 ```
 packs/<id>/
-  pack.json            清单：名称、接待角色、初始场景、主题引用、素材、upstream 版本、计数
-  seed.json            引擎种子（契约见下）
-  theme.json           主题令牌（与 seed.pack.theme 同内容，web 直接消费）
+  pack.json            作者层配置：名称、接待、聊天、引擎法则、别名、主题引用、素材、计数
+  seed.json            档案打包（只有档案节，契约见下）
+  theme.json           主题令牌 + ui 文案（单一源头，web 与服务端都读本体）
   NOTICE.md            声明（westworld：非官方粉丝项目、与 HBO 无关、档案 MIT、图片 AI 生成）
   SETTING.public.md    公开世界常识（原文复制）
   characters/          CHAR_<名>.md 公开档案 + _engine/ 引擎层档案（原文复制）
@@ -39,7 +39,7 @@ packs/<id>/
   assets/              素材层，手工维护，重新导入不触碰（导入器不生成）
 ```
 
-重新导入只清理上表中的生成路径，`assets/` 原样保留；同一上游重复导入产物逐字节一致。
+重新导入只清理上表中的生成路径，`assets/` 原样保留；同一上游重复导入产物逐字节一致。作者层（`pack.json` 的 reception/chat/engineLaws/aliases 等）与整个 `theme.json` 在重新导入时保留合并、绝不复制进 seed——它们是各自的单一源头，改完即生效，不需要为改配置重跑导入；重跑导入只更新 `seed.json` 的档案节。运行时由服务端组装完整 seed（档案节 + `pack.json` 作者层 + `theme.json` 本体）。
 
 ### 不复制的内容及理由
 
@@ -49,11 +49,9 @@ packs/<id>/
   `pending_actions.yaml`、`narrative.md` 是推进中的状态，`scene_card.md` /
   `start_snapshot.md` 虽含开场定义，但混有冻结时间、开场心理态、ACTIVE 状态等
   本轮运行信息。整目录不复制；开场要素（接待角色 Angela、初始场景 Welcome Center、
-  初始时刻 07:30）已沉淀为 `pack.json` / `seed.pack.reception` 配置。
-- `SETTING.md`（引擎版世界设定）：设计文档第 4 节 pack 结构只列 `SETTING.public.md`，
-  本导入器按此执行。注意这与角色/区域「公开+引擎成对复制」不对称——引擎若需要
-  世界真相层（园区规则、Host 生物学等），应另行决定是扩 pack 结构带上它，
-  还是由引擎提示词蒸馏承载，不要悄悄从别处补。
+  初始时刻 07:30）已沉淀为 `pack.json` 的 `reception` 配置。
+- `SETTING.md`（引擎版世界设定）不在此列：它与角色/区域引擎档案同层，原文复制并进
+  `seed.settingEngine`，永不下发 UI；上游缺此文件时 `settingEngine` 为 null。
 
 ## 校验规则
 
@@ -79,25 +77,18 @@ packs/<id>/
 - `story_architecture/LOOPS.md` 缺失或互锁表解析为 0 行；
 - interlock 事件描述未含已知地点词，`location: null`（不推测补全）。
 
-## seed.json 形状（engine/server 消费契约）
+## seed.json 形状（档案节契约）
+
+`seed.json` 只含档案节。引擎消费的完整 seed 由服务端运行时组装：档案节 +
+`pack.json` 作者层（作为 `.pack`，含 reception/chat/engineLaws/playerCharacter/
+aliases）+ `theme.json` 本体（作为 `.pack.theme`，替换 pack.json 里的
+`{file,name,periods}` 引用节）。旧 pack 的 seed 若还带历史 `.pack` 副本，
+本体优先、副本只作缺失回落。
 
 ```jsonc
 {
-  "pack": {
-    "id": "westworld",
-    "name": "西部世界",
-    "upstream": "worldsim v0.36.0",
-    "reception": {
-      "character": "Angela",
-      "initialScene": "Welcome Center",
-      "initialTime": "07:30",
-      "desireThreads": true,                    // 欲望多线索，不压成一句目标
-      "ritualChoices": ["hat", "outfit", "weapon"],
-      "transition": "Train No. 39"
-    },
-    "theme": { /* 与 theme.json 同内容，见下 */ }
-  },
   "settingPublic": "…SETTING.public.md 全文…",
+  "settingEngine": "…SETTING.md 全文（缺失为 null）…",
   "characters": [
     {
       "name": "Angela",                          // 文件名 CHAR_ 之后部分
@@ -125,7 +116,8 @@ packs/<id>/
       "description": "Hector 团伙抢劫 Mariposa…",
       "public": false                            // 互锁表是引擎协调索引，角色不预知
     }
-  ]
+  ],
+  "conflicts": [ /* CONFLICTS_SEED.md 解析的冲突种子 */ ]
 }
 ```
 
@@ -156,7 +148,9 @@ packs/<id>/
 
 ## theme.json
 
-设计令牌层（设计文档「pack 主题层」第一级）：`fonts`（系统字体栈，不依赖外链字体）、
+主题的单一源头：界面直接消费，服务端组装 seed 时把本体放进 `.pack.theme`
+（场景图/相册读 `ui` 节）。改完即生效，不用重跑导入。设计令牌层（设计文档
+「pack 主题层」第一级）：`fonts`（系统字体栈，不依赖外链字体）、
 `radius`、`spacing`，以及四档时段配色 `periods`——`reception` 纯白大厅、
 `day` 沙色日光、`dusk` 黄昏橙红、`night` 夜晚深色，每档一组 CSS 变量
 （`--bg/--surface/--surface-muted/--text/--muted/--border/--accent/--on-accent/--shadow`）。

@@ -7,6 +7,8 @@ import {
   settlementViolations, playerDilemmaAllowed,
 } from '../index.js';
 
+// Assembled-seed shape: archive sections plus .pack (pack.json author
+// layer, .pack.theme from theme.json), as the server's loadSeed builds it.
 const seed = {
   pack: {
     id: 'westworld',
@@ -891,4 +893,124 @@ test('tier caps: script archive hides awakened layer, awakened keeps all', async
   assert.equal(memoryVisibleTo({ day: 3 }, '脚本', 4), false);
   assert.equal(memoryVisibleTo({ day: 4 }, '脚本', 4), true);
   assert.equal(memoryVisibleTo({ day: 3 }, '觉醒', 4), true);
+});
+
+import {
+  chatEligible, hasMetCharacter, isChatExcluded,
+  chatHasPresetPortrait, chatPortraitPrompt,
+} from '../index.js';
+
+const universalSeed = {
+  pack: {
+    reception: { character: 'Angela' },
+    playerCharacter: 'Guest',
+    chat: {
+      characters: [{ name: 'Angela', expressions: { neutral: 'a.webp' } }],
+      exclude: ['Kid'],
+      portraitStyle: '电影感写实。',
+    },
+  },
+  characters: [
+    { name: 'Angela', identity: '迎宾员', publicArchive: '## 外貌\n白金盘发。' },
+    { name: 'Hector', identity: '土匪头子', publicArchive: '## 外在特征\n### 整体形象\n黑衣黑帽，坐在角落里也像占着整间屋子。\n### 外貌\n络腮胡，左颊有疤。\n### 能力\n骑射。' },
+    { name: 'Kid', identity: '少年', publicArchive: '' },
+    { name: 'Guest', identity: '客人', publicArchive: '' },
+  ],
+};
+
+test('chat: universal eligibility is met-based, affinity never gates', () => {
+  const s = {
+    player: { name: 'Guest' }, present: [], memories: [], promises: [], chat: {},
+    characters: {
+      Angela: { present: false, lastSeenTurn: 0, affinity: 0 },
+      Hector: { present: false, lastSeenTurn: 0, affinity: -80 },
+      Kid: { present: true, lastSeenTurn: 3, affinity: 50 },
+      Guest: { present: true, lastSeenTurn: 3, affinity: 0 },
+    },
+  };
+  assert.equal(chatEligible(universalSeed, s, 'Angela'), true, 'receptionist met by definition');
+  assert.equal(chatEligible(universalSeed, s, 'Hector'), false, 'unmet, however preset or hostile');
+  s.characters.Hector.lastSeenTurn = 2;
+  assert.equal(hasMetCharacter(s, 'Hector'), true);
+  assert.equal(chatEligible(universalSeed, s, 'Hector'), true, 'hostile but met: can chat');
+  assert.equal(isChatExcluded(universalSeed, 'Kid'), true);
+  assert.equal(chatEligible(universalSeed, s, 'Kid'), false, 'excluded even when met and present');
+  assert.equal(chatEligible(universalSeed, s, 'Guest'), false, 'never the player');
+  assert.equal(chatEligible(universalSeed, s, 'Nobody'), false);
+  assert.equal(
+    chatEligible(universalSeed, s, 'Hector', { reception: true }), false,
+    'reception is the receptionist only');
+});
+
+test('chat: preset portrait detection and generated-portrait prompt', () => {
+  assert.equal(chatHasPresetPortrait(universalSeed, 'Angela'), true);
+  assert.equal(chatHasPresetPortrait(universalSeed, 'Hector'), false);
+  const prompt = chatPortraitPrompt(universalSeed, 'Hector');
+  assert.match(prompt, /Hector（土匪头子）/);
+  assert.match(prompt, /整体形象：黑衣黑帽，坐在角落里也像占着整间屋子/);
+  assert.match(prompt, /外貌：络腮胡，左颊有疤/);
+  assert.ok(!prompt.includes('骑射'), 'look sections only, no abilities');
+  assert.match(prompt, /电影感写实/);
+  assert.match(prompt, /不要出现任何文字/);
+});
+
+import { stillOffer, stillCast, stillPrompt } from '../index.js';
+
+test('stills: placeholder only on scene-change and latest scenes', () => {
+  const base = { imageAvailable: true, hasStill: false, hadStill: false };
+  assert.equal(stillOffer({ ...base, location: '酒馆', prevLocation: null, isLatest: false }), true, 'first scene');
+  assert.equal(stillOffer({ ...base, location: '牧场', prevLocation: '酒馆', isLatest: false }), true, 'scene change');
+  assert.equal(stillOffer({ ...base, location: '酒馆', prevLocation: '酒馆', isLatest: false }), false, 'same-scene middle');
+  assert.equal(stillOffer({ ...base, location: '酒馆', prevLocation: '酒馆', isLatest: true }), true, 'latest');
+  assert.equal(stillOffer({ ...base, location: '牧场', prevLocation: '酒馆', isLatest: true, hasStill: true }), false, 'still already shows');
+  assert.equal(stillOffer({ ...base, location: '酒馆', prevLocation: '酒馆', isLatest: false, hadStill: true }), true, 'deleted still returns to placeholder');
+  assert.equal(stillOffer({ ...base, imageAvailable: false, location: '牧场', prevLocation: null, isLatest: true }), false, 'no image provider, no placeholder');
+});
+
+test('stills: prompt carries scene and cast appearance, excluded never appear', () => {
+  assert.deepEqual(stillCast(universalSeed, ['Hector', 'Kid', 'Guest', 'Nobody']), ['Hector']);
+  const prompt = stillPrompt(universalSeed, {
+    location: '酒馆', sceneTitle: '角落', phase: '夜晚', day: 2,
+    narration: '他坐在角落里，酒杯停在半空。',
+    present: ['Hector', 'Kid'],
+  });
+  assert.match(prompt, /横幅电影剧照：酒馆 《角落》，第2天 · 夜晚/);
+  assert.match(prompt, /这一幕的瞬间：他坐在角落里/);
+  assert.match(prompt, /- Hector（土匪头子）/);
+  assert.match(prompt, /外貌与衣着：络腮胡，左颊有疤/);
+  assert.match(prompt, /衣着补充：黑衣黑帽/);
+  assert.ok(!prompt.includes('Kid'), 'excluded character not in cast');
+  assert.ok(!prompt.includes('骑射'), 'look sections only');
+  assert.match(prompt, /电影感写实/);
+  assert.match(prompt, /只出现上面列出的人物，不要添加任何其他人物/);
+  assert.match(prompt, /不要露脸/, 'player never shows a face');
+});
+
+test('stills: clothing detail past the old head-truncation is anchored per person', () => {
+  // Face paragraph first, clothing after it — the shape real
+  // archives take. A 260-char head cut used to lose the dress.
+  const face = '白金色头发梳成复古波浪盘发，前额无刘海。脸部轮廓清晰，颧骨不高，下颌线利落。'
+    + '肤色白皙细腻，细眉，蓝色眼睛，砖红色口红，唇线一丝不苟。'.repeat(3);
+  const seed2 = {
+    pack: { playerCharacter: 'Guest', chat: { exclude: [], portraitStyle: '电影感写实。' } },
+    characters: [{
+      name: 'Host', identity: '迎宾员',
+      publicArchive: '## 整体形象\n她站在白色大厅中央，气场安静。'
+        + '她身上有晚香玉的气味，像白色缎面滑过皮肤。\n'
+        + `## 外貌\n${face}白色高领露背礼服——高领裹住脖颈，无袖，`
+        + '柔软顺滑的缎面面料贴着身体，从背后看整片后背裸露。'
+        + '她身上混着微温的白花香气。',
+    }],
+  };
+  const prompt = stillPrompt(seed2, {
+    location: '大厅', phase: '上午', day: 1,
+    narration: '她站在大厅中央。', present: ['Host'],
+  });
+  assert.match(prompt, /逐人锚定/);
+  assert.match(prompt, /脸型、发型与发色、衣着的颜色、领型、露背与款式、材质/);
+  assert.match(prompt, /白色高领露背礼服——高领裹住脖颈，无袖/);
+  assert.match(prompt, /缎面面料/);
+  assert.match(prompt, /整片后背裸露/);
+  assert.ok(!prompt.includes('晚香玉'), 'pure-scent sentences carry no drawable fact');
+  assert.ok(!prompt.includes('白花香气'), 'scent tail of appearance section dropped');
 });

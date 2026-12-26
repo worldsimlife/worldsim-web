@@ -9,8 +9,11 @@
 // 做三件事（见仓库设计文档第 4 节）:
 //   1. 校验完整性。口径借上游 scripts/worldctl.py validate: 硬错误 exit 1 不落盘,
 //      内容警告只报告不阻断 (exit 0)。
-//   2. 把档案编译成引擎种子 seed.json, 保持公开/引擎分区。
+//   2. 把档案编译成引擎种子 seed.json（只含档案节）, 保持公开/引擎分区。
 //   3. 生成/更新 pack 清单 pack.json + theme.json + NOTICE.md, 记录上游版本对应关系。
+// 作者层配置（reception/chat/engineLaws/aliases 等）只住在 pack.json、主题只住在
+// theme.json, 不再复制进 seed; 运行时由服务端组装（见 packages/server/src/packs.js）,
+// 改 pack.json/theme.json 即生效, 无需重跑导入。
 //
 // 绝不复制运行数据: states/、snaps/、scenes/ 一律不进 pack（理由见 README.md）。
 // 零依赖, Node >= 20 ESM。
@@ -104,8 +107,9 @@ function walkRegionDirs(root) {
 
 // pack 目录里手工维护的作者层：pack.json 的 reception 扩展（转场/身份标签）、
 // aliases（中文别名）、engineLaws（蒸馏法则）、playerCharacter、assets 清单，
-// 以及整个 theme.json（设计令牌 + ui 文案/场景主题）。重新导入时保留合并，
-// 档案与种子仍以上游为准——作者层只出现在清单与主题层（设计文档第 4 节）。
+// 以及整个 theme.json（设计令牌 + ui 文案/场景主题）。作者层只住在 pack.json /
+// theme.json（单一源头），重新导入时保留合并、绝不复制进 seed；档案节仍以上游
+// 为准。改作者层/主题直接改那两个文件即生效，不必重跑导入。
 function readJsonIfExists(path) {
   try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; }
 }
@@ -517,15 +521,11 @@ if (existsSync(storyArchDir)) {
   warn('story_architecture/ 缺失, 未复制');
 }
 
-// seed.json —— 引擎/server 消费契约。公开/引擎分区保持: publicArchive 只含角色可见
+// seed.json —— 只含档案节（设定/角色/区域/互锁/冲突）。作者层与主题不进 seed:
+// pack.json / theme.json 是各自的单一源头, 服务端运行时组装成引擎消费的 seed
+// 形状（.pack / .pack.theme）。公开/引擎分区保持: publicArchive 只含角色可见
 // 档案, engineArchive 只含引擎/作者层, 喂 prompt 时不得混喂（见 README）。
 const seed = {
-  pack: {
-    id: packId, name: packName, upstream, reception, theme,
-    ...(authoredPack.engineLaws ? { engineLaws: authoredPack.engineLaws } : {}),
-    ...(authoredPack.playerCharacter ? { playerCharacter: authoredPack.playerCharacter } : {}),
-    ...(authoredPack.chat ? { chat: authoredPack.chat } : {}),
-  },
   settingPublic,
   settingEngine,
   characters,
