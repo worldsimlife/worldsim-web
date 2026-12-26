@@ -40,13 +40,15 @@
 
 <p>
   <img src="docs/screenshots/westworld-chat-angela.jpg" width="32%" alt="与 Angela 近景聊天" />
+  <img src="docs/screenshots/westworld-chat-dolores.jpg" width="32%" alt="与 Dolores 聊天" />
+</p>
+<p>
   <img src="docs/screenshots/westworld-chat-clementine.jpg" width="32%" alt="与 Clementine 聊天" />
   <img src="docs/screenshots/westworld-chat-maeve.jpg" width="32%" alt="与 Maeve 聊天" />
 </p>
 <p>
-  <img src="docs/screenshots/westworld-chat-dolores.jpg" width="32%" alt="与 Dolores 聊天" />
-  <img src="docs/screenshots/westworld-chat-teddy.jpg" width="32%" alt="与 Teddy 聊天" />
   <img src="docs/screenshots/malena-chat.jpg" width="32%" alt="与玛莲娜聊天" />
+  <img src="docs/screenshots/westworld-chat-teddy.jpg" width="32%" alt="与 Teddy 聊天" />
 </p>
 
 **世界抽屉**——关系、冲突、编年史、旅程都在明面上。关系页看好感、态度、觉醒档位与偏离、未了的事和一起经历的，不在身边的人也能从这里远程私聊；编年史按天成章、全文可搜，读到任何一幕都能从那里分叉出一条新旅程，原旅程保留不动。
