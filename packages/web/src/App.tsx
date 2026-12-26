@@ -14,6 +14,7 @@ import { ReceptionView } from "./Reception";
 import { Chronicle } from "./Chronicle";
 import { ChatView } from "./Chat";
 import { stringsFor } from "./i18n";
+import { loadUiState, saveUiState } from "./ui-state";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -128,7 +129,49 @@ export function App() {
   const ui = mergePackUi(home.data?.packUi, home.data?.language);
   const packId = home.data?.packId ?? "";
 
-  if (home.isPending) {
+  // 刷新无感：界面状态随走随存（见 ui-state.ts），重载后回到
+  // 刷新前的页面。恢复只发生一次，且旅程须仍存在；之后的主动
+  // 导航走各自的落点规则，不再套用恢复位置。
+  const [restored, setRestored] = useState(false);
+  const [restoredJourneyId, setRestoredJourneyId] = useState<string | null>(null);
+  const [restoredReception, setRestoredReception] = useState(false);
+  useEffect(() => {
+    if (restored) return;
+    // getHome 失败也要放行到门槛页，那里有错误提示与重试入口。
+    if (home.error) {
+      setRestored(true);
+      return;
+    }
+    if (!home.data) return;
+    const saved = loadUiState(ui.storagePrefix);
+    if (saved?.view === "reception") {
+      setRestoredReception(true);
+      setView({ kind: "reception" });
+    } else if (
+      saved?.view === "play" && saved.journeyId
+      && home.data.journeys.some((j) => j.id === saved.journeyId)
+    ) {
+      setRestoredJourneyId(saved.journeyId);
+      setView({ kind: "play", journeyId: saved.journeyId });
+    }
+    setRestored(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [home.data, home.error, restored]);
+  useEffect(() => {
+    if (!restored) return;
+    saveUiState(ui.storagePrefix, {
+      view: view.kind,
+      journeyId: view.kind === "play" ? view.journeyId : undefined,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, restored]);
+  const navigate = (next: View) => {
+    setRestoredJourneyId(null);
+    setRestoredReception(false);
+    setView(next);
+  };
+
+  if (home.isPending || !restored) {
     return <div className="min-h-screen bg-[var(--bg)]" aria-busy="true" />;
   }
   return (
@@ -138,20 +181,21 @@ export function App() {
         <HomeView
           ui={ui}
           packId={packId}
-          onStart={() => setView({ kind: "reception" })}
-          onPlay={(id) => setView({ kind: "play", journeyId: id })}
+          onStart={() => navigate({ kind: "reception" })}
+          onPlay={(id) => navigate({ kind: "play", journeyId: id })}
         />
       )}
       {view.kind === "reception" && (
         <ReceptionView
           ui={ui}
           packId={packId}
-          onBack={() => setView({ kind: "home" })}
-          onDone={(id) => setView({ kind: "play", journeyId: id })}
+          restoreChat={restoredReception}
+          onBack={() => navigate({ kind: "home" })}
+          onDone={(id) => navigate({ kind: "play", journeyId: id })}
         />
       )}
       {view.kind === "play" && (
-        <PlayView ui={ui} packId={packId} journeyId={view.journeyId} onExit={() => setView({ kind: "home" })} onForked={(id) => setView({ kind: "play", journeyId: id })} />
+        <PlayView ui={ui} packId={packId} journeyId={view.journeyId} restorePosition={restoredJourneyId === view.journeyId} onExit={() => navigate({ kind: "home" })} onForked={(id) => navigate({ kind: "play", journeyId: id })} />
       )}
     </div>
   );
@@ -499,8 +543,9 @@ const TurnArticle = memo(function TurnArticle({
   return (
     <article className={`scroll-mt-28 ${latest ? "fade-up" : ""}`} data-turn-idx={turn.idx}>
       {turn.playerAction && (
-        <p className="mb-4 text-right font-serif text-[15px] italic leading-relaxed text-[var(--dim)]">
-          — {turn.playerAction}
+        <p className="mb-4 ml-auto flex w-fit max-w-[88%] border-r-2 border-[var(--accent)]/50 pr-3 text-left font-serif text-[15px] italic leading-relaxed text-[var(--dim)]">
+          <span aria-hidden="true" className="shrink-0 pr-1.5">—</span>
+          <span>{turn.playerAction}</span>
         </p>
       )}
       <p className="mb-3 text-[11px] tracking-[0.3em] text-[var(--accent)]">
@@ -562,14 +607,19 @@ const TurnArticle = memo(function TurnArticle({
   );
 });
 
-function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; packId: string; journeyId: string; onExit: () => void; onForked: (id: string) => void }) {
+function PlayView({ ui, packId, journeyId, restorePosition, onExit, onForked }: { ui: PackUi; packId: string; journeyId: string; restorePosition?: boolean; onExit: () => void; onForked: (id: string) => void }) {
   const s = stringsFor(ui.language);
   const queryClient = useQueryClient();
   const detail = useQuery({
     queryKey: ["journey", journeyId],
     queryFn: () => api.getJourney({ id: journeyId }),
   });
-  const [actionText, setActionText] = useState("");
+  // 刷新无感：未发草稿、聊聊对象、世界抽屉随走随存，重载原样
+  // 恢复；只认本旅程的存档，别的旅程不串。
+  const [savedUi] = useState(() => loadUiState(ui.storagePrefix));
+  const [actionText, setActionText] = useState(
+    savedUi?.actionDraft?.journeyId === journeyId ? savedUi.actionDraft.text : "",
+  );
   // 回到这段旅程时，上一轮若还在生成，立刻恢复生成中状态。
   const [pending, setPending] = useState<PendingAdvance | null>(() => {
     const stored = loadPendingAdvance(ui.storagePrefix, journeyId);
@@ -580,10 +630,39 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
     return stored?.error ? stored : null;
   });
   const [error, setError] = useState("");
-  const [worldOpen, setWorldOpen] = useState(false);
+  // 浮层/抽屉的开合只在重载恢复时套用存档；主动导航进来按原
+  // 规则关闭（页签与草稿的记忆不受影响）。
+  const [worldOpen, setWorldOpen] = useState(
+    restorePosition && savedUi?.worldDrawer?.journeyId === journeyId
+      ? savedUi.worldDrawer.open
+      : false,
+  );
+  const [worldTab, setWorldTab] = useState<string>(
+    savedUi?.worldDrawer?.journeyId === journeyId ? savedUi.worldDrawer.tab : "relationships",
+  );
   // 聊天对象：顶栏按当前场景匹配（见下方 presentChatTargets），
   // 关系页则点谁聊谁；null 表示没打开。
-  const [chatTarget, setChatTarget] = useState<string | null>(null);
+  const [chatTarget, setChatTarget] = useState<string | null>(
+    restorePosition && savedUi?.chatTarget?.journeyId === journeyId
+      ? savedUi.chatTarget.character
+      : null,
+  );
+  useEffect(() => {
+    saveUiState(ui.storagePrefix, { actionDraft: { journeyId, text: actionText } });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actionText, journeyId]);
+  useEffect(() => {
+    saveUiState(ui.storagePrefix, {
+      chatTarget: chatTarget ? { journeyId, character: chatTarget } : null,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatTarget, journeyId]);
+  useEffect(() => {
+    saveUiState(ui.storagePrefix, {
+      worldDrawer: { journeyId, open: worldOpen, tab: worldTab },
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [worldOpen, worldTab, journeyId]);
   // 剧照生成状态按幕隔离：多个占位可同时生成，各自的忙碌态互不
   // 覆盖、互不清零（单值状态会让先点的占位提前恢复可点、后返回
   // 的把还在生成的清掉）。结果同样按 vars.turnNo 落位。
@@ -773,6 +852,52 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
   useEffect(() => {
     if (!detail.data) return;
     if (!positionedRef.current) {
+      // 刷新恢复：把人放回刷新前读到的那一幕。锚点幕还没加载
+      // （读的是更早的幕）就先向上补页，补到再定位；主动导航
+      // 进来不走这里，落点规则不变。
+      const anchor = restorePosition ? savedUi?.playScroll : undefined;
+      if (anchor && anchor.journeyId === journeyId) {
+        const oldest = detail.data.turns[0];
+        if (oldest && anchor.turnIdx < oldest.idx && oldest.idx > 0) {
+          if (!loadEarlier.isPending) requestEarlier();
+          return;
+        }
+        const el = document.querySelector(`[data-turn-idx="${anchor.turnIdx}"]`);
+        if (el) {
+          positionedRef.current = true;
+          lastTurnIdRef.current = newestTurnId;
+          const apply = () => {
+            const delta = el.getBoundingClientRect().top - anchor.offset;
+            if (Math.abs(delta) < 1) return;
+            let node: Element | null = el.parentElement;
+            while (node) {
+              const style = getComputedStyle(node);
+              if (
+                (style.overflowY === "auto" || style.overflowY === "scroll")
+                && node.scrollHeight > node.clientHeight
+              ) {
+                node.scrollTop += delta;
+                return;
+              }
+              node = node.parentElement;
+            }
+            window.scrollBy(0, delta);
+          };
+          requestAnimationFrame(apply);
+          // 图片陆续加载会改高度，稍后再对一次；用户已自己滚动
+          // 过就不打扰。
+          let userScrolled = false;
+          const mark = () => { userScrolled = true; };
+          window.addEventListener("touchmove", mark, { passive: true, capture: true });
+          window.addEventListener("wheel", mark, { passive: true, capture: true });
+          setTimeout(() => {
+            window.removeEventListener("touchmove", mark, { capture: true });
+            window.removeEventListener("wheel", mark, { capture: true });
+            if (!userScrolled) apply();
+          }, 650);
+          return;
+        }
+      }
       positionedRef.current = true;
       lastTurnIdRef.current = newestTurnId;
       if (newestTurn !== null && loadSeenTurnId(ui.storagePrefix, journeyId) !== newestTurn.id) {
@@ -839,6 +964,39 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
     window.addEventListener("scroll", arm, { passive: true, capture: true });
     return () => window.removeEventListener("scroll", arm, { capture: true });
   }, []);
+  // 阅读位置随走随存：记正在读的那一幕与它在视口中的偏移，
+  // 刷新后按锚点放回。定位完成前不记，避免把初始位置覆盖掉
+  // 刷新前的存档。
+  useEffect(() => {
+    let raf = 0;
+    const save = () => {
+      raf = 0;
+      if (!positionedRef.current) return;
+      const els = document.querySelectorAll("[data-turn-idx]");
+      for (const el of els) {
+        const rect = el.getBoundingClientRect();
+        if (rect.bottom > 120) {
+          saveUiState(ui.storagePrefix, {
+            playScroll: {
+              journeyId,
+              turnIdx: Number(el.getAttribute("data-turn-idx")),
+              offset: Math.round(rect.top),
+            },
+          });
+          return;
+        }
+      }
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(save);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll, { capture: true });
+      if (raf) cancelAnimationFrame(raf);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [journeyId]);
   useEffect(() => {
     const sentinel = topSentinelRef.current;
     if (!sentinel || !hasMoreBefore) return;
@@ -868,6 +1026,8 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
       document.activeElement.blur();
     }
     setError("");
+    // 已提交的话进 pending 持久化，草稿清掉，刷新回来不重复出现。
+    setActionText("");
     const vars: PendingAdvance = { action: trimmed, turnId: newTurnId() };
     savePendingAdvance(ui.storagePrefix, journeyId, vars);
     setFailedAdvance(null);
@@ -1079,8 +1239,9 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
 
         {pendingAction && (
           <div className="fade-up">
-            <p className="mb-4 text-right font-serif text-[15px] italic leading-relaxed text-[var(--dim)]">
-              — {pendingAction}
+            <p className="mb-4 ml-auto flex w-fit max-w-[88%] border-r-2 border-[var(--accent)]/50 pr-3 text-left font-serif text-[15px] italic leading-relaxed text-[var(--dim)]">
+              <span aria-hidden="true" className="shrink-0 pr-1.5">—</span>
+              <span>{pendingAction}</span>
             </p>
             <p role="status" className="font-serif text-base text-[var(--dim)]">
               {s.worldTurning}
@@ -1168,6 +1329,8 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
           packId={packId}
           journey={journey}
           detail={detail.data}
+          initialTab={worldTab}
+          onTabChange={setWorldTab}
           onClose={() => setWorldOpen(false)}
           onExit={onExit}
           onChat={(name) => {
@@ -1207,6 +1370,8 @@ function WorldDrawer({
   packId,
   journey,
   detail,
+  initialTab,
+  onTabChange,
   onClose,
   onExit,
   onChat,
@@ -1216,6 +1381,8 @@ function WorldDrawer({
   packId: string;
   journey: Journey;
   detail: Detail;
+  initialTab?: string;
+  onTabChange?: (tab: string) => void;
   onClose: () => void;
   onExit: () => void;
   onChat: (name: string) => void;
@@ -1232,7 +1399,13 @@ function WorldDrawer({
   };
   const queryClient = useQueryClient();
   const { state } = detail;
-  const [tab, setTab] = useState<WorldTab>("relationships");
+  const [tab, setTab] = useState<WorldTab>(
+    WORLD_TABS.includes(initialTab as WorldTab) ? (initialTab as WorldTab) : "relationships",
+  );
+  useEffect(() => {
+    onTabChange?.(tab);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
   // 编年史向后台分页取数（打开只取最新一批，滚动才取相邻批）；
   // 主舞台已加载的最近一窗作种子幕次，打开即有内容。
   const [saveName, setSaveName] = useState(

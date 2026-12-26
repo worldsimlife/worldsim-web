@@ -7,6 +7,7 @@ import { scopedStorageKey, type PackUi } from "./pack-ui";
 import { packAssetUrl } from "./pack-assets";
 import { ChatView } from "./Chat";
 import { stringsFor } from "./i18n";
+import { loadUiState, saveUiState } from "./ui-state";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -173,11 +174,13 @@ const MessageView = memo(function MessageView({
 export function ReceptionView({
   ui,
   packId,
+  restoreChat,
   onBack,
   onDone,
 }: {
   ui: PackUi;
   packId: string;
+  restoreChat?: boolean;
   onBack: () => void;
   onDone: (id: string) => void;
 }) {
@@ -186,14 +189,28 @@ export function ReceptionView({
   const heroUrl = packAssetUrl(packId, rc.heroAsset);
   const queryClient = useQueryClient();
   const [session, setSession] = useState<Session>(() => loadSession(ui));
-  const [input, setInput] = useState("");
+  // 刷新无感：未发草稿与聊聊浮层随走随存（会话本身已持久化，
+  // pendingTurn 恢复等待并续上结果）。
+  const [savedUi] = useState(() => loadUiState(ui.storagePrefix));
+  const [input, setInput] = useState(savedUi?.receptionDraft ?? "");
   const [error, setError] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
   const resumedTurnRef = useRef<string | null>(null);
   // 长聊只渲染最近一窗消息，向上翻分段补更早的并保持阅读位置；
   // 发送给服务端的历史本就只带最近 24 条。
   const [visibleCount, setVisibleCount] = useState(30);
-  const [chatOpen, setChatOpen] = useState(false);
+  // 聊聊浮层开合只在重载恢复时套用存档，主动进来默认关闭。
+  const [chatOpen, setChatOpen] = useState(
+    restoreChat ? (savedUi?.receptionChatOpen ?? false) : false,
+  );
+  useEffect(() => {
+    saveUiState(ui.storagePrefix, { receptionDraft: input });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [input]);
+  useEffect(() => {
+    saveUiState(ui.storagePrefix, { receptionChatOpen: chatOpen });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatOpen]);
   const [confirmRestart, setConfirmRestart] = useState(false);
   const topSentinelRef = useRef<HTMLDivElement>(null);
   const positionedRef = useRef(false);
@@ -415,6 +432,7 @@ export function ReceptionView({
       } catch {
         /* ignore */
       }
+      saveUiState(ui.storagePrefix, { receptionDraft: "", receptionChatOpen: false });
       queryClient.setQueryData(["journey", detail.journey.id], detail);
       void queryClient.invalidateQueries({ queryKey: ["home"] });
       onDone(detail.journey.id);

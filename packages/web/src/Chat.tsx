@@ -22,6 +22,11 @@ import { api, type ApiResponse } from "./api";
 import { chatUiFor, resolveSceneTheme, scopedStorageKey, type ChatUi, type PackUi } from "./pack-ui";
 import { packAssetUrl } from "./pack-assets";
 import { stringsFor } from "./i18n";
+import {
+  chatDraftKey, clearPendingChat, getPendingChat, loadUiState,
+  markPendingChat, PENDING_CHAT_TIMEOUT_MS, pendingChatReply,
+  resolvePendingChat, saveUiState,
+} from "./ui-state";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -231,10 +236,24 @@ export function ChatView({
     const id = setInterval(() => setWaitDots((d) => (d % 3) + 1), 450);
     return () => clearInterval(id);
   }, [mood]);
-  const [text, setText] = useState("");
+  // 刷新无感：未发草稿随走随存，按会话键隔离，重载原样恢复。
+  const draftKey = chatDraftKey(journeyId, chat.character);
+  const [text, setText] = useState(() => {
+    const saved = loadUiState(ui.storagePrefix)?.chatDraft;
+    return saved?.key === draftKey ? saved.text : "";
+  });
+  useEffect(() => {
+    saveUiState(ui.storagePrefix, { chatDraft: { key: draftKey, text } });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text, draftKey]);
+  // 等回复时刷新了：发送时记的 pendingChat 标记还在，自己的话
+  // 先浮回来、等待呈现不中断，入口逻辑再轮询回复（见下方）。
+  const restoredPendingRef = useRef(getPendingChat(ui.storagePrefix, draftKey));
   // 已送出、她还没开口时，你的话先浮在输入框上方（砖红气泡，
   // 与独立聊天空间同一形态）；回复一开始就退场。
-  const [pendingText, setPendingText] = useState("");
+  const [pendingText, setPendingText] = useState(
+    () => restoredPendingRef.current?.text ?? "",
+  );
   const [error, setError] = useState("");
   const [failed, setFailed] = useState<{ message: string; turnId: string } | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -328,6 +347,54 @@ export function ChatView({
       forceReplay = nav?.type === "reload";
     } catch { /* ignore */ }
 
+    // 等回复时刷新回来：发言与回复原子落账，服务端记录里没有
+    // 中间态，等待呈现靠发送时记的 pendingChat 标记恢复——自己
+    // 的话浮着、占位呼吸、发送停用，轮询等回复落地后逐句呈现。
+    // 超时（发送起约 3 分钟）放开给重试入口，不锁死、不自动
+    // 重发；重试沿用同一 turnId，服务端幂等不重复结算。
+    let cancelled = false;
+    const giveUpWaiting = (text: string, turnId: string) => {
+      clearPendingChat(ui.storagePrefix, draftKey, turnId);
+      setPendingText("");
+      setMood("idle");
+      setEmotion("troubled");
+      setFailed({ message: text, turnId });
+      setError(chat.turnError);
+      scheduleRest();
+    };
+    const awaitReply = async (
+      text: string,
+      turnId: string,
+      deadline: number,
+      firstMessages: ChatMessage[],
+    ) => {
+      let messages = firstMessages;
+      for (;;) {
+        const reply = pendingChatReply(messages, turnId);
+        if (reply) {
+          clearPendingChat(ui.storagePrefix, draftKey, turnId);
+          setMessages(messages);
+          setPendingText("");
+          await saySegments(messageSegments(reply));
+          return;
+        }
+        const remaining = deadline - Date.now();
+        if (remaining <= 0 || cancelled) break;
+        await sleep(Math.min(5_000, remaining));
+        if (cancelled) return;
+        const fresh = await api.openChat({
+          journeyId, character: chat.character,
+          reception: receptionArg(), ...localTime(),
+        }).catch(() => null);
+        if (fresh) {
+          noteSessionId(fresh.sessionId);
+          messages = fresh.messages;
+        }
+      }
+      if (!cancelled) giveUpWaiting(text, turnId);
+    };
+    if (restoredPendingRef.current) setEmotion("thinking");
+
     void (async () => {
       try {
         const data = await api.openChat({
@@ -349,8 +416,40 @@ export function ChatView({
         if (journeyId) {
           void queryClient.invalidateQueries({ queryKey: ["journey", journeyId] });
         }
+        // 有 pendingChat 时不重播开场：先把这笔等待了结——回复
+        // 已落地就逐句呈现它，还没落地就继续等，过期给重试。
+        const pending = restoredPendingRef.current;
+        if (pending) {
+          if (resolvePendingChat(pending, data.messages, Date.now()) === "expired") {
+            giveUpWaiting(pending.text, pending.turnId);
+            return;
+          }
+          setPendingText(pending.text);
+          setMood("waiting");
+          setEmotion("thinking");
+          setLines([]);
+          await awaitReply(
+            pending.text, pending.turnId,
+            pending.sentAt + PENDING_CHAT_TIMEOUT_MS, data.messages,
+          );
+          return;
+        }
         if (data.opening && data.opening.length > 0) {
           await saySegments(data.opening.map((s) => ({ emotion: s.emotion, text: s.text })));
+          return;
+        }
+        // 没有标记但最后一轮是玩家发言（比如换了设备）：同样按
+        // 等待处理，guest 消息 id 就是 turnId，落地判定照样精确。
+        const lastMsg = data.messages[data.messages.length - 1];
+        if (lastMsg?.role === "guest" && lastMsg.text) {
+          setPendingText(lastMsg.text);
+          setMood("waiting");
+          setEmotion("thinking");
+          setLines([]);
+          await awaitReply(
+            lastMsg.text, lastMsg.id,
+            Date.now() + PENDING_CHAT_TIMEOUT_MS, data.messages,
+          );
           return;
         }
         const last = [...data.messages].reverse()
@@ -366,12 +465,29 @@ export function ChatView({
         if (veryShort && !forceReplay) showFull(segments);
         else await saySegments(segments);
       } catch {
+        // 首次拉取就失败但有等待标记：不装作没事，继续轮询等
+        // 回复，超时照样给重试。
+        const pending = restoredPendingRef.current;
+        if (pending && !cancelled) {
+          setPendingText(pending.text);
+          setMood("waiting");
+          setEmotion("thinking");
+          setLines([]);
+          await awaitReply(
+            pending.text, pending.turnId,
+            pending.sentAt + PENDING_CHAT_TIMEOUT_MS, [],
+          );
+          return;
+        }
         setMood("idle");
         setEmotion("happy");
         setLines([chat.openingFallback]);
         scheduleRest();
       }
     })();
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -395,7 +511,8 @@ export function ChatView({
         message: vars.message, turnId: vars.turnId,
         reception: receptionArg(), ...localTime(),
       }),
-    onSuccess: async (data) => {
+    onSuccess: async (data, vars) => {
+      clearPendingChat(ui.storagePrefix, draftKey, vars.turnId);
       setFailed(null);
       setError("");
       setPendingText("");
@@ -426,6 +543,7 @@ export function ChatView({
       await saySegments(segments);
     },
     onError: (_e, vars) => {
+      clearPendingChat(ui.storagePrefix, draftKey, vars.turnId);
       setPendingText("");
       setMood("idle");
       setEmotion("troubled");
@@ -445,6 +563,11 @@ export function ChatView({
     if (send.isPending) return;
     setError("");
     setFailed(null);
+    // 发送即记等待标记：等回复时刷新，回来靠它恢复等待呈现；
+    // 回复落地/失败即清。接待聊聊同一套（会话键不同）。
+    markPendingChat(ui.storagePrefix, {
+      key: draftKey, text: trimmed, turnId, sentAt: Date.now(),
+    });
     lastSentRef.current = trimmed;
     setPendingText(trimmed);
     begin();

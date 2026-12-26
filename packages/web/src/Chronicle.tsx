@@ -635,19 +635,11 @@ export function Chronicle({
                         {s.currentProgress}
                       </span>
                     )}
-                    {canFork && (
-                      <button
-                        type="button"
-                        onClick={() => onFork(turn)}
-                        className="ml-auto shrink-0 text-xs text-[var(--dim)] underline-offset-4 transition-colors hover:text-[var(--accent)] hover:underline"
-                      >
-                        {s.forkHere}
-                      </button>
-                    )}
                   </div>
                   {turn.playerAction && (
-                    <p className="mb-4 mt-3 text-right font-serif text-[15px] italic leading-relaxed text-[var(--dim)]">
-                      — {turn.playerAction}
+                    <p className="mb-4 ml-auto mt-3 flex w-fit max-w-[88%] border-r-2 border-[var(--accent)]/50 pr-3 text-left font-serif text-[15px] italic leading-relaxed text-[var(--dim)]">
+                      <span aria-hidden="true" className="shrink-0 pr-1.5">—</span>
+                      <span>{turn.playerAction}</span>
                     </p>
                   )}
                   <div className="mt-2">
@@ -666,6 +658,32 @@ export function Chronicle({
                       cache={stillCacheRef}
                       onOpen={(src, alt) => setFullscreen({ src, alt })}
                     />
+                  )}
+                  {canFork && (
+                    <div className="mb-2 mt-1 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => onFork(turn)}
+                        className="inline-flex min-h-7 items-center gap-1 rounded-full border border-[var(--accent)]/60 px-2.5 py-0.5 text-xs font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/10 active:bg-[var(--accent)]/15"
+                      >
+                        <svg
+                          aria-hidden="true"
+                          viewBox="0 0 24 24"
+                          className="h-3 w-3"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <circle cx="6" cy="5" r="2.5" />
+                          <circle cx="6" cy="19" r="2.5" />
+                          <circle cx="18" cy="7" r="2.5" />
+                          <path d="M6 7.5v9M18 9.5c0 4-5 3.5-8.5 5" />
+                        </svg>
+                        {s.forkHere}
+                      </button>
+                    </div>
                   )}
                 </article>
               </div>
