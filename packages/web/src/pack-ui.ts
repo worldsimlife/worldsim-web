@@ -113,6 +113,9 @@ export interface PackUi {
      *  缺省 center。 */
     heroPosition?: string;
     heroPositionWide?: string;
+    /** 文字区渐变强度：主视觉下半部深色（玛莲娜的门洞）用 strong
+     *  保证副标题可读；浅色画面缺省 soft，保持构图原样。 */
+    heroFade?: "soft" | "strong";
     wordmarkLeft: string;
     wordmarkRight: string;
     speakerName: string;

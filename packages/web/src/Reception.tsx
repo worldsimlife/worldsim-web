@@ -191,6 +191,7 @@ export function ReceptionView({
   // 发送给服务端的历史本就只带最近 24 条。
   const [visibleCount, setVisibleCount] = useState(30);
   const [chatOpen, setChatOpen] = useState(false);
+  const [confirmRestart, setConfirmRestart] = useState(false);
   const topSentinelRef = useRef<HTMLDivElement>(null);
   const positionedRef = useRef(false);
   const prevMessageCountRef = useRef(0);
@@ -463,6 +464,7 @@ export function ReceptionView({
   }
 
   function resetReception() {
+    setConfirmRestart(false);
     setSession(openingSession(rc));
     setError("");
     setInput("");
@@ -506,13 +508,35 @@ export function ReceptionView({
                 {ui.chat.shortLabel}
               </button>
             )}
-            <button
-              type="button"
-              onClick={resetReception}
-              className="shrink-0 text-sm text-[var(--rc-dim)] transition-colors hover:text-[var(--rc-ink)]"
-            >
-              重新开始
-            </button>
+            {confirmRestart ? (
+              <span className="flex shrink-0 items-center gap-3 text-sm">
+                <span className="text-[var(--rc-dim)]">这次接待作废？</span>
+                <button
+                  type="button"
+                  onClick={resetReception}
+                  className="font-medium text-[var(--rc-accent)]"
+                >
+                  确定
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmRestart(false)}
+                  className="text-[var(--rc-dim)] transition-colors hover:text-[var(--rc-ink)]"
+                >
+                  取消
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  messages.length > 1 ? setConfirmRestart(true) : resetReception()
+                }
+                className="shrink-0 text-sm text-[var(--rc-dim)] transition-colors hover:text-[var(--rc-ink)]"
+              >
+                重新开始
+              </button>
+            )}
           </span>
         </div>
         </div>

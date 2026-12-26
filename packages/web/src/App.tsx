@@ -220,16 +220,25 @@ function HomeView({ ui, packId, onStart, onPlay }: { ui: PackUi; packId: string;
             } as CSSProperties}
           />
         )}
-        {/* 文字区渐变：底部与左侧的 fade 洗到副标题高度仍留一层，
-            压在深色门洞/阴影上的斜体字也读得清；上半部画面不洗，
-            构图保持原样。 */}
+        {/* 文字区渐变强度由 pack 配置：strong 洗到副标题高度仍留
+            一层（深色主视觉保证可读），soft 是浅色画面的原构图。 */}
         <div
           className="absolute inset-0"
-          style={{ background: `linear-gradient(to top, ${th.palette.fade}f2, ${th.palette.fade}73 34%, transparent 62%)` }}
+          style={{
+            background:
+              th.heroFade === "strong"
+                ? `linear-gradient(to top, ${th.palette.fade}f2, ${th.palette.fade}73 34%, transparent 62%)`
+                : `linear-gradient(to top, ${th.palette.fade}eb, transparent, transparent)`,
+          }}
         />
         <div
           className="absolute inset-0"
-          style={{ background: `linear-gradient(to right, ${th.palette.fade}a6, transparent 55%)` }}
+          style={{
+            background:
+              th.heroFade === "strong"
+                ? `linear-gradient(to right, ${th.palette.fade}a6, transparent 55%)`
+                : `linear-gradient(to right, ${th.palette.fade}8c, transparent, transparent)`,
+          }}
         />
 
         <div className="relative mx-auto flex min-h-[100svh] w-full max-w-5xl flex-col px-5 pb-14 pt-14 sm:px-8">
@@ -686,6 +695,13 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
       positionedRef.current = true;
       lastTurnIdRef.current = newestTurnId;
       if (newestTurn !== null && loadSeenTurnId(ui.storagePrefix, journeyId) !== newestTurn.id) {
+        // 转场进入正式旅程的第一幕：从页面顶部看起（场景图与幕题
+        // 在前），不要锚到幕首把人直接拉到底部选项区。
+        if (detail.data.turns.length <= 1) {
+          saveSeenTurnId(ui.storagePrefix, journeyId, newestTurn.id);
+          document.querySelector("[data-play-top]")?.scrollIntoView({ block: "start" });
+          return;
+        }
         anchorTurnStart(newestTurn, "auto");
         return;
       }
@@ -839,6 +855,7 @@ function PlayView({ ui, packId, journeyId, onExit, onForked }: { ui: PackUi; pac
     // overflow-anchor 关掉：内容变高时浏览器不要自作主张把视野
     // 锚在贴底输入栏上，滚动位置只由上面的定位逻辑决定。
     <main
+      data-play-top
       data-scene-theme={theme.name}
       style={theme.vars}
       className={`scene-theme min-h-screen bg-[var(--bg)] text-[var(--text)] [overflow-anchor:none] ${
