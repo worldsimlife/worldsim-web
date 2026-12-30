@@ -243,6 +243,8 @@ export function ReceptionView({
     if (!positionedRef.current) {
       positionedRef.current = true;
       prevMessageCountRef.current = messages.length;
+      // 新开局只有开场一条：定位顶部从头读；续聊才定位最新一句。
+      if (messages.length <= 1) return;
       const raf = requestAnimationFrame(() =>
         bottomRef.current?.scrollIntoView({ block: "end" }),
       );
@@ -465,7 +467,7 @@ export function ReceptionView({
       api.startJourney({
         guestName: draft.guestName,
         hat: draft.hat ?? "white",
-        identity: draft.identity ?? "gunslinger",
+        identity: draft.identity ?? undefined,
         outfit: draft.outfit,
         gear: draft.gear,
         gearExcluded: draft.gearExcluded,
@@ -688,7 +690,7 @@ export function ReceptionView({
                 key={choice}
                 type="button"
                 onClick={() => send(choice)}
-                className="rounded-[var(--radius)] border border-transparent bg-white/70 px-5 py-3.5 text-left font-serif text-[15px] leading-relaxed shadow-[0_1px_0_rgba(138,122,95,0.15)] transition-colors hover:border-[var(--rc-accent)]/50 hover:bg-white"
+                className="rounded-[var(--radius)] border border-transparent bg-[var(--rc-bubble)] px-5 py-3.5 text-left font-serif text-[15px] leading-relaxed text-[var(--rc-ink)] shadow-[0_1px_0_rgba(138,122,95,0.15)] transition-colors hover:border-[var(--rc-accent)]/50"
               >
                 {choice}
               </button>
@@ -736,7 +738,7 @@ export function ReceptionView({
                 onChange={(e) => setInput(e.target.value)}
                 disabled={waiting || board.isPending}
                 placeholder={waiting ? rc.inputWaitingPlaceholder : rc.inputPlaceholder}
-                className="min-w-0 flex-1 rounded-full border border-[var(--rc-border)] bg-white/80 px-5 py-3 outline-none transition-colors focus:border-[var(--rc-accent)] disabled:opacity-60"
+                className="min-w-0 flex-1 rounded-full border border-[var(--rc-border)] bg-[var(--rc-bubble)] px-5 py-3 text-[var(--rc-ink)] outline-none transition-colors placeholder:text-[var(--rc-dim)] focus:border-[var(--rc-accent)] disabled:opacity-60"
               />
               <button
                 type="submit"

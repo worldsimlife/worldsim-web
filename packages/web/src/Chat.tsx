@@ -71,12 +71,12 @@ function relativeLuminance(r: number, g: number, b: number): number {
   };
   return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
 }
-function useTitleColor(neutralUrl: string | null): string {
+function useTitleColor(neutralUrl: string | null, fallback: string): string {
   const [color, setColor] = useState(
-    () => (neutralUrl ? titleColorCache.get(neutralUrl) : undefined) ?? TITLE_DARK,
+    () => (neutralUrl ? titleColorCache.get(neutralUrl) : undefined) ?? fallback,
   );
   useEffect(() => {
-    if (!neutralUrl) return;
+    if (!neutralUrl) { setColor(fallback); return; }
     const cached = titleColorCache.get(neutralUrl);
     if (cached) {
       setColor(cached);
@@ -122,7 +122,7 @@ function useTitleColor(neutralUrl: string | null): string {
     return () => {
       alive = false;
     };
-  }, [neutralUrl]);
+  }, [neutralUrl, fallback]);
   return color;
 }
 function sleep(ms: number): Promise<void> {
@@ -202,7 +202,6 @@ export function ChatView({
   };
   const s = stringsFor(ui.language);
   const chat = chatUiFor(ui.chat, character ?? ui.chat.character, ui.language);
-  const titleColor = useTitleColor(packAssetUrl(packId, chat.expressions.neutral));
   // 深色近景（Clementine/Maeve 的酒馆暗光）前，暖白玻璃会变成
   // 一块灰雾、深字压在亮皮肤上读不清；这类图改用深色玻璃配奶油字，
   // 浅色图（Angela 白厅、Dolores 门廊）保持原样。按 backdrop 首色
@@ -213,6 +212,10 @@ export function ChatView({
     const n = parseInt(hex, 16);
     return relativeLuminance(n >> 16 & 255, n >> 8 & 255, n & 255) < 0.06;
   })();
+  const titleColor = useTitleColor(
+    packAssetUrl(packId, chat.expressions.neutral),
+    darkGlass ? TITLE_LIGHT : TITLE_DARK,
+  );
   const glassBg = darkGlass
     ? "linear-gradient(155deg, rgba(26,16,11,0.58), rgba(26,16,11,0.44))"
     : "linear-gradient(155deg, rgba(255,255,255,0.42), rgba(252,246,236,0.30))";
@@ -1136,6 +1139,18 @@ function ChatDefaultLayer({
 }) {
   const theme = resolveSceneTheme(ui, scene.location, scene.phase);
   const vars = theme.vars as Record<string, string>;
+  // 有 backdrop 时文字跟 backdrop 明暗成对定色，首帧即对，
+  // 不等场景数据到达再被主题色拖成先黑后白。
+  const backdropHex = /#([0-9a-f]{6})/i.exec(chat.backdrop ?? "")?.[1];
+  const darkBackdrop = backdropHex
+    ? relativeLuminance(
+        parseInt(backdropHex, 16) >> 16 & 255,
+        parseInt(backdropHex, 16) >> 8 & 255,
+        parseInt(backdropHex, 16) & 255,
+      ) < 0.18
+    : null;
+  const nameColor = darkBackdrop === null ? vars["--text"] : darkBackdrop ? "#f8f1e2" : "#3d2f22";
+  const dimColor = darkBackdrop === null ? vars["--dim"] : darkBackdrop ? "#cbb894" : "#655031";
   const name = chat.displayName ?? chat.character;
   const s = stringsFor(ui.language);
   const subline = present
@@ -1162,8 +1177,8 @@ function ChatDefaultLayer({
         <p
           className="font-serif font-black leading-[1.15] tracking-wide [overflow-wrap:anywhere]"
           style={{
-            color: vars["--text"],
-            opacity: 0.88,
+            color: nameColor,
+            opacity: 0.92,
             fontSize: "clamp(42px, 12vw, 76px)",
             textShadow: theme.bright
               ? "0 1px 0 rgba(255,255,255,0.35)"
@@ -1175,7 +1190,7 @@ function ChatDefaultLayer({
         {subline && (
           <p
             className="mt-4 max-w-md font-serif text-sm leading-relaxed tracking-widest"
-            style={{ color: vars["--dim"] }}
+            style={{ color: dimColor }}
           >
             {subline}
           </p>

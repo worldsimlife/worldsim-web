@@ -1,8 +1,8 @@
-# worldsim-web
+# worldsim
 
 [English](README.en.md) | [简体中文](README.md)
 
-**Step into a living world.** worldsim-web turns a fictional world into playable interactive narrative in your browser: you enter as a guest, the story unfolds scene by scene, and the people in it have their own desires, fears and daily routines.
+**Step into a living world.** worldsim turns a fictional world into playable interactive narrative in your browser: you enter as a guest, the story unfolds scene by scene, and the people in it have their own desires, fears and daily routines.
 
 - **A living world** — everyone has a life of their own: they act from their own temperament, keep their own schedules and worries. What you say is one line spoken inside the world; they may heed it, ignore it, misread it, or answer back. Where you are not looking, the story keeps moving.
 - **The reception is the start of the story** — your host sounds out how far you want this journey to take you; hat, identity and outfit settle in conversation. In some worlds, the encounter itself is the opening.
@@ -20,7 +20,7 @@ Two worlds ship with the repo: *Westworld* and *Malèna*. A world is a pack; swa
 
 ## Samples
 
-Screenshots from actual play in the two bundled worlds.
+Screenshots from actual play: the two bundled worlds first, then a world created fresh from the guide.
 
 **Threshold** — each world's first sight: Westworld's pure-white welcome hall, where she remembers you; Sicily's piazza in 1941, where she crosses under the town's gaze.
 
@@ -63,6 +63,13 @@ Screenshots from actual play in the two bundled worlds.
 <p>
   <img src="docs/screenshots/westworld-still.jpg" width="32%" alt="A still at the foot of the scene: Angela turning on the platform" />
   <img src="docs/screenshots/westworld-album.jpg" width="32%" alt="Album tab: stills, baseline portraits and preset images" />
+</p>
+
+**A world of your own** — below is *Record of Lodoss War*, created fresh following the creation guide: a dusk harbor for its threshold, the party around a tavern table, a still generated at the end of the narration. Same engine, a different pack, another world.
+
+<p>
+  <img src="docs/screenshots/lodoss-threshold.jpg" width="32%" alt="Lodoss threshold: Deedlit and Parn at the dusk harbor, looking toward the cursed island" />
+  <img src="docs/screenshots/lodoss-tavern.jpg" width="32%" alt="Lodoss main story: the adventurers' tavern table, narration with a still" />
 </p>
 
 ## Quick start
@@ -143,13 +150,13 @@ A world is a pack: characters, regions, setting, theme and assets all live insid
 You can also build this repo into a Muse space. Send your Muse this one line to build the Westworld space from this repo (or swap in malena for the Malèna space):
 
 ```text
-Build a Westworld space from https://github.com/worldsimlife/worldsim-web (enable the westworld world): reuse the repo's engine, interface and assets, with storage on the space database and model calls on space inference.
+Build a Westworld space from https://github.com/xinghui-muse/worldsim (enable the westworld world): reuse the repo's engine, interface and assets, with storage on the space database and model calls on space inference.
 ```
 
 To make your own world, send your Muse this line instead — it will ask what world you want, then write it as a world pack following the creation guide and build it into a space:
 
 ```text
-Build a new-world space from https://github.com/worldsimlife/worldsim-web: first ask me what world I want, then write it as a world pack following docs/CREATING-A-WORLD.md in the repo; reuse the repo's engine, interface and assets, with storage on the space database and model calls on space inference.
+Build a new-world space from https://github.com/xinghui-muse/worldsim: first ask me what world I want, then write it as a world pack following docs/CREATING-A-WORLD.md in the repo; reuse the repo's engine, interface and assets, with storage on the space database and model calls on space inference.
 ```
 
 ## Design & architecture

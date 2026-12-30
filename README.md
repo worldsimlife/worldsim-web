@@ -1,8 +1,8 @@
-# worldsim-web
+# worldsim
 
 [English](README.en.md) | [简体中文](README.md)
 
-**走进一个活的世界。** worldsim-web 把虚构世界做成可以在浏览器里游玩的互动叙事：你以客人的身份进入，故事一幕幕推进，镇上的人各有欲望、恐惧与作息。
+**走进一个活的世界。** worldsim 把虚构世界做成可以在浏览器里游玩的互动叙事：你以客人的身份进入，故事一幕幕推进，镇上的人各有欲望、恐惧与作息。
 
 - **一个活的世界**——每个人都有自己的生活：按自己的性情行动，有自己的日程和心事。你说的话是世界里的一句话，他们可以听从，也可以忽略、误解，甚至回敬你；你没看着的地方，故事也在走。
 - **接待就是故事的开始**——迎宾员会探看你想走多远，帽子、身份、装扮在交谈中慢慢定下来；有些世界里相遇本身就是开场。
@@ -20,7 +20,7 @@
 
 ## 样例
 
-以下截屏来自两个自带世界的实际游玩。
+以下截屏来自实际游玩：前两个是自带世界，最后一个是照创建指南新建的世界。
 
 **门槛**——每个世界的第一眼：西部世界是纯白迎宾大厅，她记得你；西西里是 1941 年的广场，她正穿过全镇的目光。
 
@@ -63,6 +63,13 @@
 <p>
   <img src="docs/screenshots/westworld-still.jpg" width="32%" alt="剧情文末的剧照：Angela 在站台回头" />
   <img src="docs/screenshots/westworld-album.jpg" width="32%" alt="相册页签：剧照、基准图与预设图" />
+</p>
+
+**自己创建的世界**——下面是照创建指南新建的《罗德岛战记》：船靠岸的黄昏港口是它的门槛，冒险者酒馆里小队围桌而坐，剧照就生成在叙事文末。同一个引擎，换一个 pack，就是另一个世界。
+
+<p>
+  <img src="docs/screenshots/lodoss-threshold.jpg" width="32%" alt="罗德岛战记门槛：黄昏港口，蒂德莉特与帕恩望向被诅咒的岛" />
+  <img src="docs/screenshots/lodoss-tavern.jpg" width="32%" alt="罗德岛战记主线：冒险者酒馆长桌边，叙事与剧照" />
 </p>
 
 ## 快速开始
@@ -142,13 +149,13 @@ WORLDSIM_ACCESS_TOKEN=<your token> npm start
 也可以把这个仓库建成 Muse 空间。把下面这句发给你的 Muse，就能用这个仓库建出西部世界（或换成 malena 建西西里的美丽传说）空间：
 
 ```text
-用 https://github.com/worldsimlife/worldsim-web 创建西部世界空间（启用 westworld 世界）：引擎、界面与素材复用仓库的，存储换空间数据库、模型调用换空间 inference。
+用 https://github.com/xinghui-muse/worldsim 创建西部世界空间（启用 westworld 世界）：引擎、界面与素材复用仓库的，存储换空间数据库、模型调用换空间 inference。
 ```
 
 想做自己的世界，把这句发给你的 Muse，它会先问你想去什么世界，再照创建指南把它写成世界包建进空间：
 
 ```text
-用 https://github.com/worldsimlife/worldsim-web 创建新世界空间：先问我想做什么世界，再照仓库 docs/CREATING-A-WORLD.md 把它写成世界包；引擎、界面与素材复用仓库的，存储换空间数据库、模型调用换空间 inference。
+用 https://github.com/xinghui-muse/worldsim 创建新世界空间：先问我想做什么世界，再照仓库 docs/CREATING-A-WORLD.md 把它写成世界包；引擎、界面与素材复用仓库的，存储换空间数据库、模型调用换空间 inference。
 ```
 
 ## 设计理念与架构

@@ -41,7 +41,7 @@ export const RECEPTION_SCHEMA = {
         hat: { type: ['string', 'null'], enum: ['white', 'black', null] },
         identity: {
           type: ['string', 'null'],
-          description: '身份 id（如 gunslinger / rancher / drifter / gambler / bounty），未定为 null。',
+          description: '身份 id（取本世界接待配置给出的身份 id），未定为 null。',
         },
         outfit: { type: 'string', description: '已选定的装扮描述，未定为空串。' },
         gear: { type: 'array', items: { type: 'string' }, description: '已选定的随身/武器。' },
