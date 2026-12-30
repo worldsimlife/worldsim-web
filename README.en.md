@@ -146,6 +146,12 @@ You can also build this repo into a Muse space. Send your Muse this one line to 
 Build a Westworld space from https://github.com/worldsimlife/worldsim-web (enable the westworld world): reuse the repo's engine, interface and assets, with storage on the space database and model calls on space inference.
 ```
 
+To make your own world, send your Muse this line instead — it will ask what world you want, then write it as a world pack following the creation guide and build it into a space:
+
+```text
+Build a new-world space from https://github.com/worldsimlife/worldsim-web: first ask me what world I want, then write it as a world pack following docs/CREATING-A-WORLD.md in the repo; reuse the repo's engine, interface and assets, with storage on the space database and model calls on space inference.
+```
+
 ## Design & architecture
 
 For anyone building on top of it:

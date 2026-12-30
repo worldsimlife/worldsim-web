@@ -145,6 +145,12 @@ WORLDSIM_ACCESS_TOKEN=<your token> npm start
 用 https://github.com/worldsimlife/worldsim-web 创建西部世界空间（启用 westworld 世界）：引擎、界面与素材复用仓库的，存储换空间数据库、模型调用换空间 inference。
 ```
 
+想做自己的世界，把这句发给你的 Muse，它会先问你想去什么世界，再照创建指南把它写成世界包建进空间：
+
+```text
+用 https://github.com/worldsimlife/worldsim-web 创建新世界空间：先问我想做什么世界，再照仓库 docs/CREATING-A-WORLD.md 把它写成世界包；引擎、界面与素材复用仓库的，存储换空间数据库、模型调用换空间 inference。
+```
+
 ## 设计理念与架构
 
 给想在它之上继续做东西的人：
