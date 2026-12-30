@@ -923,10 +923,11 @@ function PlayView({ ui, packId, journeyId, restorePosition, onExit, onForked }: 
 
   useEffect(() => () => anchorCleanupRef.current?.(), []);
 
-  // 打开时：最新一幕还没读过（离开期间生成的回复）定位到它的
-  // 开头；已读过则直接到底部选项与输入区。提交后滚到底看自己
-  // 的行动与生成中提示（下方 effect）；新幕落下时定位幕首。
-  // 向上补页不打扰阅读位置。
+  // 打开时：主动进来（继续旅程）定位到最新一幕的开头从头读，
+  // 不跳页底选项区、也不回全程顶部；只有转场进入第一幕（还没
+  // 读过且只有一幕）从页面顶部看起。提交后滚到底看自己的行动
+  // 与生成中提示（下方 effect）；新幕落下时定位幕首。向上补页
+  // 不打扰阅读位置。
   const newestTurn = detail.data?.turns[detail.data.turns.length - 1] ?? null;
   const newestTurnId = newestTurn?.id ?? null;
   useEffect(() => {
@@ -980,10 +981,14 @@ function PlayView({ ui, packId, journeyId, restorePosition, onExit, onForked }: 
       }
       positionedRef.current = true;
       lastTurnIdRef.current = newestTurnId;
-      if (newestTurn !== null && loadSeenTurnId(ui.storagePrefix, journeyId) !== newestTurn.id) {
+      if (newestTurn !== null) {
         // 转场进入正式旅程的第一幕：从页面顶部看起（场景图与幕题
-        // 在前），不要锚到幕首把人直接拉到底部选项区。
-        if (detail.data.turns.length <= 1) {
+        // 在前），不要锚到幕首把人直接拉到底部选项区。继续旅程
+        // （这一幕已读过）则锚到最新一幕开头，第一眼是叙事首段。
+        if (
+          detail.data.turns.length <= 1
+          && loadSeenTurnId(ui.storagePrefix, journeyId) !== newestTurn.id
+        ) {
           saveSeenTurnId(ui.storagePrefix, journeyId, newestTurn.id);
           document.querySelector("[data-play-top]")?.scrollIntoView({ block: "start" });
           return;
@@ -1641,6 +1646,7 @@ function WorldDrawer({
             {state.relationships.map((r) => {
               const open = openRel === r.name;
               const short = r.name.split("·")[0] ?? r.name;
+              const tension = r.tension;
               return (
                 <div key={r.name}>
                   <button
@@ -1702,13 +1708,49 @@ function WorldDrawer({
                         {r.autonomy && (
                           <p className="mt-2 text-sm text-[var(--dim)]">
                             {s.autonomyLine(s.tier(r.autonomy.tier), r.autonomy.deviation)}
-                            {r.autonomy.pressure
-                              ? s.pressureSuffix(s.pressure(r.autonomy.pressure))
-                              : ""}
-                            {r.autonomy.defense
-                              ? s.defenseSuffix(s.defense(r.autonomy.defense))
-                              : ""}
                           </p>
+                        )}
+                        {tension && (
+                          <div
+                            aria-label={s.tensionAria(r.name)}
+                            className="mt-3"
+                          >
+                            <div className="grid grid-cols-3 gap-x-3 gap-y-2 sm:grid-cols-4">
+                              {(
+                                [
+                                  "desire",
+                                  "restraint",
+                                  "pressure",
+                                  "defense",
+                                  "afterglow",
+                                  "threshold",
+                                  "guard",
+                                ] as const
+                              ).map((field) => (
+                                <p key={field} className="text-sm">
+                                  <span className="block text-xs text-[var(--dim)]">
+                                    {s.tensionLabels[field]}
+                                  </span>
+                                  <span className="font-serif text-base font-bold">
+                                    {tension[field]}
+                                  </span>
+                                  {tension.trend[field] && (
+                                    <span
+                                      aria-hidden="true"
+                                      className="ml-1 text-xs text-[var(--dim)]"
+                                    >
+                                      {tension.trend[field] === "up" ? "→" : "←"}
+                                    </span>
+                                  )}
+                                </p>
+                              ))}
+                            </div>
+                            {tension.feeling && (
+                              <p className="mt-2 font-serif text-sm text-[var(--text)]/85">
+                                「{tension.feeling}」
+                              </p>
+                            )}
+                          </div>
                         )}
                       </div>
                       {r.present ? (
@@ -1790,6 +1832,7 @@ function WorldDrawer({
                       )}
                       {!r.present &&
                         !r.autonomy &&
+                        !r.tension &&
                         !r.lastEncounter &&
                         !r.nowLine &&
                         !r.outfit &&

@@ -1,0 +1,436 @@
+// Tension–pressure ledger: one six-attribute account per character
+// (desire / restraint / pressure / defense integrity / afterglow /
+// threshold) plus feeling, replacing the retired pressure/defense
+// four-level enums. Guard （戒备） is relationship-layer state toward the
+// player, kept beside affinity, never inside the six. Mechanism source:
+// muse-talk docs/DESIRE-TENSION.md; multi-character migration shape:
+// worldsim docs/TENSION-PRESSURE.md. Numbers only scale intensity —
+// what a character wants, fears and does comes from the archive, the
+// situation and the feeling line; trust/affection are never minted by
+// this ledger.
+//
+// State fields per character (state.characters[name]):
+//   desire, restraint, pressure, defense, afterglow, threshold,
+//   feeling, guard,
+//   tensionLedger: recent settlement entries {day, turn, source, delta}
+//     (arrow trends read the last five; capped, oldest dropped),
+//   tensionDay: {day, desirePos, desireNeg, pressurePos, pressureNeg,
+//     defensePos, defenseNeg} — daily-cap accounting by world day,
+//   tensionCooldownDay: world day on which released happened; desire
+//     does not accumulate again that day (the mechanism's 12h cooldown
+//     mapped onto world time).
+//
+// Characters on pack.chat.exclude (minors above all) and the player
+// character never enter this ledger: no fields, no injection, no
+// settlement. Pack authors may override starting values per character
+// via pack.tension = { [name]: {desire, restraint, pressure, defense,
+// afterglow, threshold, guard} }; archives never carry numbers.
+
+import { normalizePressure, normalizeDefense } from './constants.js';
+import { clamp, roundInt, isPlainObject } from './util.js';
+
+export const TENSION_FIELDS = [
+  'desire', 'restraint', 'pressure', 'defense', 'afterglow', 'threshold',
+];
+
+export const TENSION_DEFAULTS = {
+  desire: 32, restraint: 70, pressure: 20, defense: 85,
+  afterglow: 0, guard: 70,
+};
+
+// Legacy enum -> numeric opening balance (stored journeys migrate on
+// read, persist in the new shape on the next write; no backfill of
+// history).
+const LEGACY_PRESSURE = { 平稳: 20, 轻微: 40, 承压: 65, 临界: 85 };
+const LEGACY_DEFENSE = { 完好: 85, 动摇: 55, 崩解: 30, 彻底崩解: 10 };
+
+// Per-settlement clamps and per-world-day accumulation caps (positive
+// and negative quotas never refund each other). Restraint and guard
+// have no daily cap in the mechanism.
+const SHIFT_CLAMP = { desire: 15, restraint: 15, pressure: 15, defense: 5, guard: 10 };
+const DAILY_CAP = { desire: 25, pressure: 25, defense: 10 };
+const LEDGER_KEEP = 30;
+
+const rollThreshold = () => 85 + Math.floor(Math.random() * 16); // 85..100
+
+// Migration must be stable across reads until the migrated state is
+// persisted, so a missing threshold derives deterministically from the
+// character name instead of re-rolling on every load. Fresh journeys
+// and released cycles roll for real.
+function migratedThreshold(name) {
+  let h = 0;
+  for (const ch of String(name)) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return 85 + (h % 16);
+}
+
+function numOr(value, fallback, lo = 0, hi = 100) {
+  return Number.isFinite(value) ? clamp(roundInt(value), lo, hi) : fallback;
+}
+
+export function tensionExcluded(seed, name) {
+  if (!name) return true;
+  if (name === seed?.pack?.playerCharacter) return true;
+  const list = seed?.pack?.chat?.exclude;
+  return Array.isArray(list) && list.includes(name);
+}
+
+function packOverride(seed, name) {
+  const t = seed?.pack?.tension;
+  return isPlainObject(t) && isPlainObject(t[name]) ? t[name] : {};
+}
+
+/** Starting six + guard for a fresh journey (pack.tension overrides). */
+export function initialTension(seed, name) {
+  const o = packOverride(seed, name);
+  return {
+    desire: numOr(o.desire, TENSION_DEFAULTS.desire),
+    restraint: numOr(o.restraint, TENSION_DEFAULTS.restraint),
+    pressure: numOr(o.pressure, TENSION_DEFAULTS.pressure),
+    defense: numOr(o.defense, TENSION_DEFAULTS.defense),
+    afterglow: numOr(o.afterglow, TENSION_DEFAULTS.afterglow),
+    threshold: numOr(o.threshold, rollThreshold(), 85, 100),
+    feeling: '',
+    guard: numOr(o.guard, TENSION_DEFAULTS.guard),
+    tensionLedger: [],
+    tensionDay: null,
+  };
+}
+
+/**
+ * Bring every character's tension account into the numeric shape, in
+ * place. Legacy enum pressure/defense map to opening balances; the
+ * other attributes start at their defaults (or pack overrides);
+ * excluded characters have any tension fields stripped. Idempotent —
+ * safe to call on every read path (prompt, projection, settlement).
+ */
+export function ensureTension(state, seed) {
+  for (const [name, c] of Object.entries(state?.characters ?? {})) {
+    if (!c || typeof c !== 'object') continue;
+    if (tensionExcluded(seed, name)) {
+      for (const f of [...TENSION_FIELDS, 'feeling', 'guard',
+        'tensionLedger', 'tensionDay', 'tensionCooldownDay']) delete c[f];
+      continue;
+    }
+    const o = packOverride(seed, name);
+    if (typeof c.pressure === 'string') {
+      c.pressure = LEGACY_PRESSURE[normalizePressure(c.pressure)] ?? TENSION_DEFAULTS.pressure;
+    } else {
+      c.pressure = numOr(c.pressure, numOr(o.pressure, TENSION_DEFAULTS.pressure));
+    }
+    if (typeof c.defense === 'string') {
+      c.defense = LEGACY_DEFENSE[normalizeDefense(c.defense)] ?? TENSION_DEFAULTS.defense;
+    } else {
+      c.defense = numOr(c.defense, numOr(o.defense, TENSION_DEFAULTS.defense));
+    }
+    c.desire = numOr(c.desire, numOr(o.desire, TENSION_DEFAULTS.desire));
+    c.restraint = numOr(c.restraint, numOr(o.restraint, TENSION_DEFAULTS.restraint));
+    c.afterglow = numOr(c.afterglow, numOr(o.afterglow, TENSION_DEFAULTS.afterglow));
+    c.threshold = numOr(c.threshold, numOr(o.threshold, migratedThreshold(name), 85, 100), 85, 100);
+    if (typeof c.feeling !== 'string') c.feeling = '';
+    c.guard = numOr(c.guard, numOr(o.guard, TENSION_DEFAULTS.guard));
+    if (!Array.isArray(c.tensionLedger)) c.tensionLedger = [];
+    if (c.tensionLedger.length > LEDGER_KEEP) {
+      c.tensionLedger = c.tensionLedger.slice(-LEDGER_KEEP);
+    }
+    if (!isPlainObject(c.tensionDay)) c.tensionDay = null;
+  }
+  return state;
+}
+
+export function hasTension(c) {
+  return !!c && TENSION_FIELDS.every((f) => Number.isFinite(c[f]));
+}
+
+function snapshot(c) {
+  const s = {};
+  for (const f of [...TENSION_FIELDS, 'guard']) s[f] = c[f] ?? 0;
+  return s;
+}
+
+function recordLedger(c, before, meta) {
+  const after = snapshot(c);
+  const delta = {};
+  let moved = false;
+  for (const f of Object.keys(after)) {
+    delta[f] = after[f] - (before[f] ?? 0);
+    if (delta[f] !== 0) moved = true;
+  }
+  if (!moved) return false;
+  if (!Array.isArray(c.tensionLedger)) c.tensionLedger = [];
+  c.tensionLedger.push({
+    day: meta.day, turn: meta.turn ?? null, source: meta.source, delta,
+  });
+  if (c.tensionLedger.length > LEDGER_KEEP) {
+    c.tensionLedger = c.tensionLedger.slice(-LEDGER_KEEP);
+  }
+  return true;
+}
+
+function dayCounters(c, day) {
+  if (!isPlainObject(c.tensionDay) || c.tensionDay.day !== day) {
+    c.tensionDay = {
+      day, desirePos: 0, desireNeg: 0,
+      pressurePos: 0, pressureNeg: 0, defensePos: 0, defenseNeg: 0,
+    };
+  }
+  return c.tensionDay;
+}
+
+/**
+ * Apply one settlement's tension report to a character through the
+ * clamps. `update` carries desireShift / restraintShift /
+ * pressureShift (±15), defenseShift (±5), guardShift (±10, only when
+ * opts.allowGuard — an interaction with the player), released and
+ * feeling. Legacy pressure/defense enum values are still accepted as
+ * set-to-mapped-balance for tolerance, though no schema emits them.
+ * Reporting scope (present / key decision / chat partner, never
+ * excluded) is the caller's gate; this function assumes it passed.
+ * Returns { moved, notes } — notes explain anything clamped away.
+ */
+export function applyTensionUpdate(state, c, update, opts = {}) {
+  const notes = [];
+  if (!hasTension(c) || !isPlainObject(update)) return { moved: false, notes };
+  const day = state.day ?? 1;
+  const counters = dayCounters(c, day);
+  const before = snapshot(c);
+  const released = update.released === true;
+
+  const applyShift = (field, raw) => {
+    if (!Number.isFinite(raw) || raw === 0) return;
+    let shift = clamp(roundInt(raw), -SHIFT_CLAMP[field], SHIFT_CLAMP[field]);
+    if (field === 'desire' && released) {
+      notes.push('released 本轮 desireShift 不再叠加');
+      return;
+    }
+    if (field === 'desire' && shift > 0 && c.tensionCooldownDay === day) {
+      notes.push('released 冷却期内渴望不积累');
+      return;
+    }
+    // Actual movement after the 0..100 clamp is what the daily cap
+    // meters; positive and negative quotas never refund each other.
+    let delta = clamp(c[field] + shift, 0, 100) - c[field];
+    const cap = DAILY_CAP[field];
+    if (cap && delta !== 0) {
+      const key = delta > 0 ? `${field}Pos` : `${field}Neg`;
+      const room = Math.max(0, cap - (counters[key] ?? 0));
+      if (Math.abs(delta) > room) {
+        notes.push(`${field} 已达本日${delta > 0 ? '正向' : '负向'}上限 ${cap}，超出部分不入账`);
+        delta = Math.sign(delta) * room;
+      }
+      counters[key] = (counters[key] ?? 0) + Math.abs(delta);
+    }
+    c[field] += delta;
+  };
+
+  applyShift('desire', update.desireShift);
+  applyShift('restraint', update.restraintShift);
+  applyShift('pressure', update.pressureShift);
+  applyShift('defense', update.defenseShift);
+  if (opts.allowGuard) applyShift('guard', update.guardShift);
+  else if (Number.isFinite(update.guardShift) && update.guardShift !== 0) {
+    notes.push('戒备只在与玩家互动的结算里报，本条不入账');
+  }
+
+  // Legacy enum tolerance: set to the mapped balance, metered like a
+  // shift would be is over-engineering — these only arrive from old
+  // cached prompts; the balance simply lands.
+  if (typeof update.pressure === 'string') {
+    const p = LEGACY_PRESSURE[normalizePressure(update.pressure)];
+    if (p !== undefined) c.pressure = p;
+    else notes.push(`压力值不在枚举内：${update.pressure}`);
+  }
+  if (typeof update.defense === 'string') {
+    const d = LEGACY_DEFENSE[normalizeDefense(update.defense)];
+    if (d !== undefined) c.defense = d;
+    else notes.push(`防御值不在枚举内：${update.defense}`);
+  }
+
+  if (released) {
+    // Thoroughly satisfied: desire falls to a residue, afterglow
+    // rises, the cycle's threshold re-rolls, load sheds 20 (floor 5,
+    // outside the daily negative quota), and desire stops
+    // accumulating for the rest of the world day.
+    c.desire = 10 + Math.floor(Math.random() * 16); // 10..25
+    c.afterglow = 80;
+    c.threshold = rollThreshold();
+    c.pressure = Math.max(5, c.pressure - 20);
+    c.tensionCooldownDay = day;
+  }
+
+  if (typeof update.feeling === 'string' && update.feeling.trim()) {
+    c.feeling = update.feeling.trim().slice(0, 200);
+  }
+
+  const moved = recordLedger(c, before, {
+    day, turn: state.turn ?? null, source: opts.source ?? 'main',
+  });
+  return { moved, notes };
+}
+
+/**
+ * Cross-day decay/repair and loop-tier fallback, in place. World time
+ * only: one advanceDay is roughly a day of the mechanism's hourly
+ * rates (afterglow −4/h, idle desire −0.5/h past 12h idle, pressure
+ * −1/h toward baseline doubled under high afterglow, defense +2 per
+ * low-pressure day up to 90). Loop tiers: 脚本 resets the six to
+ * initial; 漂移 keeps a residue (desire/pressure capped low, defense
+ * not refilled past the wavering band, feeling cleared); 觉醒 and
+ * 变质 carry everything (decay/repair still apply — time passes);
+ * non-looping characters only decay/repair, never reset.
+ */
+export function advanceTensionDay(state, seed, name, c, endingDay) {
+  if (!hasTension(c)) return;
+  const before = snapshot(c);
+  const tier = c.tier ?? null;
+  if (tier === '脚本') {
+    Object.assign(c, initialTension(seed, name), {
+      guard: c.guard, tensionLedger: c.tensionLedger,
+    });
+    delete c.tensionCooldownDay;
+  } else {
+    const counters = isPlainObject(c.tensionDay) && c.tensionDay.day === endingDay
+      ? c.tensionDay : null;
+    const desireActive = !!counters && (counters.desirePos + counters.desireNeg) > 0;
+    const endingPressure = c.pressure;
+    const endingAfterglow = c.afterglow;
+    c.afterglow = Math.max(0, c.afterglow - 64);
+    if (!desireActive && c.desire > 10) c.desire = Math.max(10, c.desire - 6);
+    if (c.pressure > 20) {
+      const fall = endingAfterglow >= 50 ? 48 : 24;
+      c.pressure = Math.max(20, c.pressure - fall);
+    }
+    if (endingPressure < 40 && c.defense < 90) {
+      c.defense = Math.min(90, c.defense + 2);
+    }
+    if (tier === '漂移') {
+      c.desire = Math.min(c.desire, 40);
+      c.pressure = Math.min(c.pressure, 40);
+      c.defense = Math.max(c.defense, 40);
+      c.feeling = '';
+    }
+    if (c.tensionCooldownDay !== undefined && c.tensionCooldownDay < state.day) {
+      delete c.tensionCooldownDay;
+    }
+  }
+  c.tensionDay = null; // fresh quotas for the new world day, lazily
+  recordLedger(c, before, { day: state.day, turn: state.turn ?? null, source: 'day' });
+}
+
+/** Direction arrows: net movement over the last five ledger entries. */
+export function tensionTrend(c) {
+  const trend = {};
+  const entries = Array.isArray(c?.tensionLedger) ? c.tensionLedger.slice(-5) : [];
+  for (const f of [...TENSION_FIELDS, 'guard']) {
+    const net = entries.reduce((sum, e) => sum + (e.delta?.[f] ?? 0), 0);
+    trend[f] = net >= 0.5 ? 'up' : net <= -0.5 ? 'down' : null;
+  }
+  return trend;
+}
+
+/** Visible-layer view for the relationship page (null = no account). */
+export function tensionView(c) {
+  if (!hasTension(c)) return null;
+  return {
+    desire: roundInt(c.desire),
+    restraint: roundInt(c.restraint),
+    pressure: roundInt(c.pressure),
+    defense: roundInt(c.defense),
+    afterglow: roundInt(c.afterglow),
+    threshold: roundInt(c.threshold),
+    feeling: c.feeling ?? '',
+    guard: roundInt(c.guard ?? TENSION_DEFAULTS.guard),
+    trend: tensionTrend(c),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Prompt copy. The mechanism explanation is stated once per prompt;
+// per-character state lines carry only numbers and feeling. Main stage
+// speaks about the character (narrative perspective), chat speaks to
+// the character (second person, the muse-talk sample's voice).
+// ---------------------------------------------------------------------------
+
+const MECHANISM_LINES = [
+  '六属性是角色自身的状态（0〜100）：渴望程度是基本需要（安全、归属与被爱、自主、胜任与创造、被看见与被尊重、愉悦与亲密、意义与被需要）未被满足时的总张力，哪一种浮上来由当下决定；自我调节是标准、恐惧、原则与理性判断合起来压住冲动的力气；压力是总负荷——外部要求与内部冲突超过应对资源的程度，要求逼近、局面失控感涨它，要求解除、有人支持、掌控感回来降它；防御完整度是自我结构还剩多少完整，高压持续会磨它，被击中要害掉得快，休息、被接住慢慢修复；余韵是被彻底满足后的慵懒满足，随时间退去；忍耐极限（85〜100）是这一周期能忍到哪，满足后重新定。数值只调强度，方向与分寸由档案、记忆和共同经历决定；不对玩家报数。',
+  '三条比较线：渴望超过自我调节，压不住了，会主动发起、把渴望说出口或付诸行动，但仍清醒拿捏分寸；渴望涨到忍耐极限，张力超过这一周期能承受的总量，可能失控，形式由当下决定——调节还压得住而渴望已到极限时，忍得很费力，张力全压在表面之下；压力与防御比：压力高而防御完好是吃力但稳，压力高且防御低是结构在碎，防御的样子会变形——否认、投射、退行，按这个人的方式显形。防御完好时调节松下来是放松，防御在碎时同样的松动是失守。',
+  '两层边界：戒备是对玩家的关系层状态，和好感同层不同义（喜欢但仍戒备、信任但不亲近都可以）。防御完整度下降是损伤，不是亲近：完全信任时主动放下戒备，结构完好、是自己选择放下，防御数据还在、完整度不降（被稳稳接住还会微升），松下来的是自我调节、降下去的是压力、戒备随之下降；只有崩溃式解除才是防御下降。',
+  '阶段参考：渴望 0〜39 平稳、40〜64 升温、65〜84 难耐、85〜极限 动摇、到极限失控，余韵高时以满足慵懒为主；压力 0〜39 从容、40〜64 承压、65〜84 高压、85〜100 临界；防御 70〜100 完好、40〜69 动摇、15〜39 崩解边缘、0〜14 结构已碎。这是参考，不是剧本。',
+];
+
+const MAGNITUDE_LINES = [
+  '报数参考量级：desireShift——需要被唤起而未被满足（被选择、被看见、靠近、被肯定、有进展、目标临近）+1〜5，日常延续 +0〜2，目标进入可及范围或竞争出现 +3〜8，受阻或悬而未决 +6〜12，被剥夺或威胁（被无视、被轻视、被替代、自主被冒犯、安全受威胁）+8〜15；被部分满足 −1〜−5，需要被明显填上一大块 −6〜−15；真实拒绝只 +2，不施压。被唤起报正数，需要被实质填上才算满足。',
+  'restraintShift：风险或代价变具体、原则被触碰 +1〜15；安全感增加、代价感降低、忍耐松动 −1〜−15。pressureShift：要求新增或逼近 +2〜8，要求超过应对资源、局面失控感 +8〜15，要求解除、得到支持、掌控感回来 −2〜10，日常延续 0〜2；渴望与调节相持不下本身也是负荷，可计入。defenseShift：多数轮次为 0，防御不动是常态；高压下被击中要害（羞辱、背叛、自我叙事被证伪）−2〜5，持续承压的日常轮次 −1，被稳稳接住、修复性经历 +1〜3；信任下主动放下戒备不报负数——那是 restraintShift 与 pressureShift 负数、guardShift 负数，defenseShift 为 0 或 +1〜3。',
+  'released 只在本轮渴望被彻底满足时为 true（代码落账：渴望落至低位、余韵升起、极限重掷、压力卸一截）。feeling 变了才填：一句话，写这一轮让数值动起来的那个感受，不用机制的词——不说「渴望被填上」「被选择」这类分类汇报，写具体浮上来的东西；没变省略，沿用上一句。',
+];
+
+/** System-prompt lines for the main stage (narrative perspective). */
+export function tensionMainSystemLines() {
+  return [
+    '- 张力—压力账：每位角色一本六属性账（渴望、自我调节、压力、防御完整度、余韵、忍耐极限）加对玩家的戒备，状态行只给在场角色。结算时只为在场、或本幕做了关键决定（decisions 里）的人报数，其余人不写这些字段、不替缺席者评估；guardShift 只报本幕与玩家当面互动的人。字段：desireShift / restraintShift / pressureShift（各 −15〜15）、defenseShift（−5〜5）、guardShift（−10〜10）、released、feeling。稀疏：没变化不写。',
+    ...MECHANISM_LINES.map((l) => `- ${l}`),
+    ...MAGNITUDE_LINES.map((l) => `- ${l}`),
+    '- 自主性升档闸门读数值：压力 ≥85 且防御完整度 ≤15 的那一幕才可申请升一档（tierUp），代码裁决；渴望到极限是失控追求，不触发升档，两个事件分开。',
+  ];
+}
+
+/** System-prompt lines for close-up chat (second person). */
+export function tensionChatSystemLines() {
+  return [
+    '- 张力—压力账：你有一本六属性账（渴望、自我调节、压力、防御完整度、余韵、忍耐极限）加对玩家的戒备，状态行在下面。结算只报你自己：desireShift / restraintShift / pressureShift（各 −15〜15）、defenseShift（−5〜5）、guardShift（−10〜10，对玩家的戒备变化）、released、feeling。稀疏：没变化不写；聊过的话回主线算数，这本账也一样。',
+    ...MECHANISM_LINES.map((l) => `- ${l}`),
+    ...MAGNITUDE_LINES.map((l) => `- ${l}`),
+  ];
+}
+
+/**
+ * Per-character state lines. Main stage: third person, present
+ * characters only (caller gates). Chat: second person.
+ */
+export function tensionStateLines(c, name, { secondPerson = false } = {}) {
+  if (!hasTension(c)) return [];
+  const who = secondPerson ? '你' : name;
+  const lines = [
+    `张力账（引擎层）：${who}渴望 ${roundInt(c.desire)}，自我调节 ${roundInt(c.restraint)}，`
+    + `压力 ${roundInt(c.pressure)}，防御完整度 ${roundInt(c.defense)}，`
+    + `余韵 ${roundInt(c.afterglow)}，忍耐极限 ${roundInt(c.threshold)}，`
+    + `对玩家戒备 ${roundInt(c.guard ?? TENSION_DEFAULTS.guard)}。`,
+  ];
+  if (c.feeling) {
+    lines.push(secondPerson
+      ? `你写下的感受：「${c.feeling}」`
+      : `${name}此刻的感受：「${c.feeling}」`);
+  }
+  return lines;
+}
+
+/** JSON-schema fragments shared by settlement and chat schemas. */
+export const TENSION_SHIFT_SCHEMA = {
+  desireShift: {
+    type: 'number',
+    description: '渴望程度变化 −15〜15，稀疏：没变化省略。量级见系统提示的报数参考。',
+  },
+  restraintShift: {
+    type: 'number',
+    description: '自我调节强度变化 −15〜15，稀疏：没变化省略。',
+  },
+  pressureShift: {
+    type: 'number',
+    description: '压力变化 −15〜15，稀疏：没变化省略。',
+  },
+  defenseShift: {
+    type: 'number',
+    description: '防御完整度变化 −5〜5，慢变量：多数轮次省略或 0。信任下放下戒备不报负数。',
+  },
+  guardShift: {
+    type: 'number',
+    description: '对玩家戒备变化 −10〜10，只在与玩家互动时报；信任放下戒备报负数。',
+  },
+  released: {
+    type: 'boolean',
+    description: '本轮渴望被彻底满足时为 true，其余省略。',
+  },
+  feeling: {
+    type: 'string',
+    description: '一句话写这一轮让数值动起来的感受，不用机制的词；感受没变省略。',
+  },
+};

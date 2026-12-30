@@ -1,7 +1,7 @@
 import {
-  TIERS, PRESSURE_LEVELS, DEFENSE_LEVELS, DEVIATION_CARRY,
-  normalizeTier, fallbackOptions,
+  DEVIATION_CARRY, normalizeTier, fallbackOptions
 } from './constants.js';
+import { initialTension, ensureTension, advanceTensionDay } from './tension.js';
 import { asStringArray } from './util.js';
 import { languageOf } from './language.js';
 
@@ -38,8 +38,9 @@ export function createInitialState(seed, opts = {}) {
       // autonomy ladder, deviation or day-reset settlement.
       tier: normalizeTier(c.tier),
       deviation: 0,
-      pressure: PRESSURE_LEVELS[0],
-      defense: DEFENSE_LEVELS[0],
+      // Six-attribute tension ledger + guard (tension.js); excluded
+      // characters are stripped by ensureTension below.
+      ...initialTension(seed, c.name),
       affinity: 0,
       note: '',
       dilemma: '',
@@ -50,6 +51,8 @@ export function createInitialState(seed, opts = {}) {
       condition: '',
     };
   }
+
+  ensureTension({ characters }, seed);
 
   const location =
     opts.location ??
@@ -127,48 +130,42 @@ export function createInitialState(seed, opts = {}) {
  * Roll the world over to the next day. Returns a new state; input untouched.
  *
  * Per character: tier never falls; deviation is discounted by tier
- * （脚本×0、漂移×0.3、觉醒×0.7、变质×1); pressure/defense return toward
- * baseline — 脚本 fully, 漂移 keeps a mild residue, 觉醒 keeps a collapsed
- * defense, 变质 does not reset at all.
+ * （脚本×0、漂移×0.3、觉醒×0.7、变质×1); the tension ledger falls back
+ * per tier （脚本 full reset, 漂移 residue, 觉醒/变质 carry) while
+ * non-looping characters only decay/repair (tension.js).
+ * seed (optional) carries pack tension overrides / chat.exclude.
  *
  * opts.timeOfDay overrides the morning the new day starts at.
  */
-export function advanceDay(state, opts = {}) {
+export function advanceDay(state, opts = {}, seed = null) {
   const next = structuredClone(state);
   // Journeys predating the residue ledger gain an empty one; nothing
   // is backfilled — residue starts at the next cross-day settlement.
   if (!next.residue || typeof next.residue !== 'object') next.residue = {};
-  next.day = (next.day ?? 1) + 1;
+  ensureTension(next, seed);
+  const endingDay = next.day ?? 1;
+  next.day = endingDay + 1;
   next.timeOfDay =
     opts.timeOfDay ??
     (/[\u4e00-\u9fff]/.test(next.timeOfDay ?? '') ? '清晨' : 'morning');
 
-  for (const c of Object.values(next.characters ?? {})) {
+  for (const [name, c] of Object.entries(next.characters ?? {})) {
     const tier = normalizeTier(c.tier);
-    if (!tier) continue; // non-looping: exempt from reset settlement
-    c.tier = tier;
-    c.deviation = Math.round((c.deviation ?? 0) * (DEVIATION_CARRY[tier] ?? 0));
-
-    const pIdx = PRESSURE_LEVELS.indexOf(c.pressure);
-    const dIdx = DEFENSE_LEVELS.indexOf(c.defense);
-    if (tier === '脚本') {
-      c.pressure = '平稳';
-      c.defense = '完好';
-      // Wakes to a normal day: yesterday's existential pull and
-      // impression of the guest do not carry over (ledgers keep the
-      // record; feeding is gated separately in tier.js).
-      c.dilemma = '';
-      c.note = '';
-    } else if (tier === '漂移') {
-      // Residue stays mild: pressure caps at 轻微， defense at 动摇.
-      if (pIdx > PRESSURE_LEVELS.indexOf('轻微')) c.pressure = '轻微';
-      if (dIdx > DEFENSE_LEVELS.indexOf('动摇')) c.defense = '动摇';
-    } else if (tier === '觉醒') {
-      // Pressure settles, but a collapsed defense stays collapsed.
-      c.pressure = '平稳';
-      if (c.defense === '彻底崩解') c.defense = '崩解';
+    if (tier) {
+      c.tier = tier;
+      c.deviation = Math.round((c.deviation ?? 0) * (DEVIATION_CARRY[tier] ?? 0));
+      if (tier === '脚本') {
+        // Wakes to a normal day: yesterday's existential pull and
+        // impression of the guest do not carry over (ledgers keep the
+        // record; feeding is gated separately in tier.js).
+        c.dilemma = '';
+        c.note = '';
+      }
     }
-    // 变质： pressure and defense do not reset.
+    // Tension ledger: loop tiers fall back per tier （脚本 full reset,
+    // 漂移 residue caps, 觉醒/变质 carry), non-looping characters only
+    // decay/repair. See tension.js advanceTensionDay.
+    advanceTensionDay(next, seed, name, c, endingDay);
   }
   return next;
 }

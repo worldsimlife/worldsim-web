@@ -4,7 +4,7 @@
     "node": ">=22"
   },
   "license": "MIT",
-  "name": "worldsim-web",
+  "name": "worldsim",
   "private": true,
   "scripts": {
     "import-pack": "node tools/pack-import/import.js",

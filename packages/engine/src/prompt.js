@@ -6,6 +6,9 @@ import { memoryVisibleTo, scheduleLine, tierCapLine, visibleArchive } from './ti
 import { residueLines, residueTaskLines } from './residue.js';
 import { ledgerOf, wornOf, carriedOf } from './items.js';
 import { languageOf, outputLanguageDirective } from './language.js';
+import {
+  ensureTension, tensionMainSystemLines, tensionStateLines,
+} from './tension.js';
 
 /** The 循环注册 section of an engine archive — the only engine-archive
  *  excerpt fed, and only for focal characters (registration + reset rules
@@ -34,11 +37,14 @@ function focalRegion(seed, location) {
  * Partition rule: focal characters (present, reception character, due
  * interlock characters) contribute their full public archive; the engine
  * layer contributes the 循环注册 excerpt plus necessary state lines
- * (tier / deviation / pressure / defense). Fate/author layers of engine
+ * (tier / deviation; present characters also carry their tension
+ * ledger + guard + feeling — absent characters' numbers never enter
+ * the prompt). Fate/author layers of engine
  * archives are never fed, and nothing here is
  * shown to the player — visible projection is projectVisibleState's job.
  */
 export function buildPrompt(state, seed, playerAction) {
+  ensureTension(state, seed);
   const reception = seed?.pack?.reception ?? null;
   const due = dueInterlocks(state, seed);
   const focal = new Set(state.present ?? []);
@@ -69,7 +75,8 @@ export function buildPrompt(state, seed, playerAction) {
     '- 成人之间的欲望与亲密是这个世界主题的一部分，以文学化的感官、心理与关系张力真实呈现，写出人物的主动、迟疑与后果。',
     '- 文风：句子以肯定陈述推进，情绪落在动作、物件与停顿上；对白一人一腔，潜台词优先。界面选项每轮给 3 条形态不同的建议（观察、交谈、移动、等待、亲近、离开按情境取）。',
     '- 服饰与随身是自由混搭的状态，身份只是默认模板；装扮变化时在结算里给出此刻完整装扮清单整表替换（每件一个短语），并用 basis 逐字引用叙事原句。场景物品用原名，转移跟着剧情发生；已在某人身上/手里的物品归其随身，不再列入场景。承诺只在人物真正许诺时入账。',
-    '- 自主性档位依次为脚本、漂移、觉醒、变质。人物在压力临界且防御彻底崩解的那一幕，可以在结算里申请升一档（tierUp），代码闸门裁决。',
+    '- 自主性档位依次为脚本、漂移、觉醒、变质。',
+    ...tensionMainSystemLines(),
     ...(state.phase === 'reception'
       ? [
           '- 现在是接待阶段，而接待本身就是剧情：接待者以自己的方式迎接玩家，探看他的欲望——欲望是多条可演化的线索，在交谈中逐渐显形，而不是一句问答定下目标。帽子、服饰、武器之类的选择是戏剧性的自我呈现；当接待自然走到尽头，登车或等价的转场把玩家送进正式旅程，用 phaseTransition 标记。',
@@ -127,13 +134,15 @@ export function buildPrompt(state, seed, playerAction) {
       if (reg) lines.push(reg);
       lines.push(
         (c.tier
-          ? `状态行：档位 ${c.tier}，偏离 ${roundInt(c.deviation ?? 0)}，压力 ${c.pressure}，防御 ${c.defense}，`
+          ? `状态行：档位 ${c.tier}，偏离 ${roundInt(c.deviation ?? 0)}，`
           : '状态行：非循环角色，记忆完整跨循环，') +
           `对玩家好感 ${roundInt(c.affinity ?? 0)}${c.present ? '，在场' : '，不在场'}` +
           `${c.note ? `；对玩家的印象：${c.note}` : ''}` +
           `${c.dilemma ? `；自身拉扯：${c.dilemma}` : ''}` +
           `${c.condition ? `；状态：${c.condition}` : ''}`,
       );
+      // Tension numbers only for characters in the room.
+      if (c.present) lines.push(...tensionStateLines(c, name));
       const cap = tierCapLine(c.tier);
       if (cap) lines.push(cap);
       const sched = scheduleLine(seedChar?.engineArchive, state.timeOfDay);

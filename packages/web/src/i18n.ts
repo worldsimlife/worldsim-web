@@ -3,9 +3,9 @@
 // (pack-declared, deployment-overridable); pack-authored copy in
 // theme.json `ui` is world content and is never translated here.
 // Adding a language is adding one dictionary; unknown languages fall
-// back to zh. Canonical values (tier / pressure / defense enums,
-// phase labels in state) stay as stored — only their rendered word
-// goes through the maps below.
+// back to zh. Canonical values (tier enum, phase labels in state)
+// stay as stored — only their rendered word goes through the maps
+// below.
 
 export interface UiStrings {
   // shared
@@ -19,8 +19,6 @@ export interface UiStrings {
   dayPhaseLocationTitle: (day: number, phase: string, location: string, title: string) => string;
   phase: (phase: string) => string;
   tier: (tier: string) => string;
-  pressure: (pressure: string) => string;
-  defense: (defense: string) => string;
   joinList: (items: string[]) => string;
   sentenceEnd: string;
   listComma: string;
@@ -80,8 +78,16 @@ export interface UiStrings {
   affinityForYou: string;
   affinityAria: (name: string) => string;
   autonomyLine: (tier: string, deviation: number) => string;
-  pressureSuffix: (pressure: string) => string;
-  defenseSuffix: (defense: string) => string;
+  tensionAria: (name: string) => string;
+  tensionLabels: {
+    desire: string;
+    restraint: string;
+    pressure: string;
+    defense: string;
+    afterglow: string;
+    threshold: string;
+    guard: string;
+  };
   besideYouNow: (location: string, day: number, phase: string) => string;
   lastTogether: (name: string, day: number, phase: string, title: string) => string;
   nowLabel: string;
@@ -197,13 +203,6 @@ const PHASES_EN: Record<string, string> = {
 const TIERS_EN: Record<string, string> = {
   "脚本": "scripted", "漂移": "drifting", "觉醒": "awakened", "变质": "metamorphosed",
 };
-const PRESSURE_EN: Record<string, string> = {
-  "平稳": "calm", "轻微": "light", "承压": "strained", "临界": "critical",
-};
-const DEFENSE_EN: Record<string, string> = {
-  "完好": "intact", "动摇": "wavering", "崩解": "collapsed", "彻底崩解": "fully collapsed",
-};
-
 const zh: UiStrings = {
   close: "关闭",
   cancel: "取消",
@@ -216,8 +215,6 @@ const zh: UiStrings = {
     `第${day}天 · ${phase} · ${location}《${title}》`,
   phase: (phase) => PHASES_ZH[phase] ?? phase,
   tier: (tier) => tier,
-  pressure: (pressure) => pressure,
-  defense: (defense) => defense,
   joinList: (items) => items.join("、"),
   sentenceEnd: "。",
   listComma: "，",
@@ -275,8 +272,16 @@ const zh: UiStrings = {
   affinityForYou: "对你的好感",
   affinityAria: (name) => `${name}对你的好感`,
   autonomyLine: (tier, deviation) => `${tier} · 偏离 ${deviation}`,
-  pressureSuffix: (pressure) => ` · 压力${pressure}`,
-  defenseSuffix: (defense) => ` · 防御${defense}`,
+  tensionAria: (name) => `${name}的张力账`,
+  tensionLabels: {
+    desire: "渴望",
+    restraint: "自我调节",
+    pressure: "压力",
+    defense: "防御完整度",
+    afterglow: "余韵",
+    threshold: "忍耐极限",
+    guard: "对你的戒备",
+  },
   besideYouNow: (location, day, phase) =>
     `此刻就在你身边——${location}，第${day}天${phase}。`,
   lastTogether: (name, day, phase, title) =>
@@ -404,8 +409,6 @@ const en: UiStrings = {
     `Day ${day} · ${phase} · ${location} — ${title}`,
   phase: (phase) => PHASES_EN[phase] ?? phase,
   tier: (tier) => TIERS_EN[tier] ?? tier,
-  pressure: (pressure) => PRESSURE_EN[pressure] ?? pressure,
-  defense: (defense) => DEFENSE_EN[defense] ?? defense,
   joinList: (items) => items.join(", "),
   sentenceEnd: ".",
   listComma: ", ",
@@ -463,8 +466,16 @@ const en: UiStrings = {
   affinityForYou: "Affinity toward you",
   affinityAria: (name) => `${name}'s affinity toward you`,
   autonomyLine: (tier, deviation) => `${tier} · deviation ${deviation}`,
-  pressureSuffix: (pressure) => ` · pressure ${pressure}`,
-  defenseSuffix: (defense) => ` · defense ${defense}`,
+  tensionAria: (name) => `${name}'s tension ledger`,
+  tensionLabels: {
+    desire: "Desire",
+    restraint: "Restraint",
+    pressure: "Pressure",
+    defense: "Defense integrity",
+    afterglow: "Afterglow",
+    threshold: "Threshold",
+    guard: "Guard toward you",
+  },
   besideYouNow: (location, day, phase) =>
     `Beside you right now — ${location}, day ${day}, ${phase}.`,
   lastTogether: (name, day, phase, title) =>

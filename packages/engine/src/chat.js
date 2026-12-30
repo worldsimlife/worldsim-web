@@ -22,6 +22,10 @@ import { residueLines } from './residue.js';
 import { wornOf, carriedOf } from './items.js';
 import { languageOf, outputLanguageDirective } from './language.js';
 import { chatSeqOf } from './options.js';
+import {
+  ensureTension, applyTensionUpdate, tensionExcluded,
+  tensionChatSystemLines, tensionStateLines, TENSION_SHIFT_SCHEMA,
+} from './tension.js';
 
 export const CHAT_EMOTIONS = [
   'neutral', 'happy', 'laugh', 'shy', 'surprised',
@@ -90,6 +94,9 @@ export const CHAT_SCHEMA = {
       type: 'string',
       description: '值得长期记住的一句事实；没有就省略。',
     },
+    // Tension ledger report (tension.js): the character reports
+    // herself; same account the main stage settles into.
+    ...TENSION_SHIFT_SCHEMA,
   },
 };
 
@@ -517,6 +524,7 @@ function messageText(m) {
  * Returns { system, user } like buildPrompt.
  */
 export function buildChatPrompt(state, seed, input) {
+  ensureTension(state, seed);
   const characterName = input.character;
   const seedChar = (seed?.characters ?? []).find((c) => c.name === characterName);
   const c = state.characters?.[characterName] ?? {};
@@ -568,7 +576,8 @@ export function buildChatPrompt(state, seed, input) {
           : '- 回复 1-3 句，像当面说话一样有来有往；问句或选择摆到他面前时就停在那里，把话头留给他。',
     mode === 'full'
       ? '- 结算稀疏：好感、印象、承诺、记忆只在交谈真正造成变化时才写；承诺只在人物真正许诺时入账。'
-      : '- 结算只在终局段落账：needDeep 为 true 时不要写好感、印象、承诺、记忆字段；needDeep 为 false 时才稀疏结算——只在交谈真正造成变化时写，承诺只在人物真正许诺时入账。',
+      : '- 结算只在终局段落账：needDeep 为 true 时不要写好感、印象、承诺、记忆与张力字段；needDeep 为 false 时才稀疏结算——只在交谈真正造成变化时写，承诺只在人物真正许诺时入账。',
+    ...(tensionExcluded(seed, characterName) ? [] : tensionChatSystemLines()),
     ...(outputLanguageDirective(languageOf(seed))
       ? ['', outputLanguageDirective(languageOf(seed))]
       : []),
@@ -658,7 +667,7 @@ export function buildChatPrompt(state, seed, input) {
   lines.push(
     '',
     (c.tier
-      ? `状态行（引擎层）：档位 ${c.tier}，偏离 ${roundInt(c.deviation ?? 0)}，压力 ${c.pressure}，防御 ${c.defense}，`
+      ? `状态行（引擎层）：档位 ${c.tier}，偏离 ${roundInt(c.deviation ?? 0)}，`
       : '状态行（引擎层）：非循环角色，记忆完整跨循环，') +
       `对玩家好感 ${roundInt(c.affinity ?? 0)}` +
       `${wornOf(state, characterName).length ? `；此刻穿着：${wornOf(state, characterName).join('、')}` : ''}` +
@@ -667,6 +676,8 @@ export function buildChatPrompt(state, seed, input) {
       `${c.dilemma ? `；自身拉扯：${c.dilemma}` : ''}` +
       `${c.condition ? `；状态：${c.condition}` : ''}`,
   );
+
+  lines.push(...tensionStateLines(c, characterName, { secondPerson: true }));
 
   const openPromises = (state.promises ?? []).filter(
     (p) => p.status === 'open' && (p.from === characterName || p.to === characterName),
@@ -799,6 +810,7 @@ export function applyChatSettlement(state, characterName, settlement, meta = {})
   }
 
   const next = structuredClone(state);
+  ensureTension(next, meta.seed ?? null);
   const c = next.characters?.[characterName];
   if (!c) {
     return {
@@ -842,6 +854,17 @@ export function applyChatSettlement(state, characterName, settlement, meta = {})
   if (settle && typeof settlement.dilemma === 'string' && settlement.dilemma.trim()) {
     c.dilemma = settlement.dilemma.trim();
     applied.push('dilemma');
+  }
+  // Tension ledger: she reports herself, guard toward the player
+  // included; excluded characters never enter the account. Chat does
+  // not advance world time, so no decay/repair happens here.
+  if (settle && !tensionExcluded(meta.seed ?? null, characterName)) {
+    const { moved, notes } = applyTensionUpdate(next, c, settlement, {
+      source: 'chat',
+      allowGuard: true,
+    });
+    if (moved) applied.push('tension');
+    for (const note of notes) reject('tension', note);
   }
 
   // Promise ledger: the same one the main stage settles into.

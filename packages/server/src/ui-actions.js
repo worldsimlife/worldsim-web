@@ -215,6 +215,7 @@ function normalizeSessionState(raw, legacyAngela) {
         : (legacyAngela?.memories ?? []),
       note: typeof a.note === 'string' ? a.note : '',
       dilemma: typeof a.dilemma === 'string' ? a.dilemma : '',
+      tension: a.tension && typeof a.tension === 'object' ? a.tension : null,
     },
     // storyMark/sessionTag ride along: dropping them here would erase
     // the opening watermark on every load and reopen her every entry.
@@ -233,6 +234,28 @@ function normalizeSessionState(raw, legacyAngela) {
     ...(Number.isFinite(st.chatSeq) ? { chatSeq: st.chatSeq } : {}),
     ...(Number.isFinite(st.choicesChatSeq) ? { choicesChatSeq: st.choicesChatSeq } : {}),
   };
+}
+
+// Tension-ledger account fields (engine tension.js) ride the
+// reception session like affinity/impression, and board with her.
+const TENSION_STATE_FIELDS = [
+  'desire', 'restraint', 'pressure', 'defense', 'afterglow',
+  'threshold', 'feeling', 'guard', 'tensionLedger', 'tensionDay',
+  'tensionCooldownDay',
+];
+function tensionFieldsOf(c) {
+  if (!c || typeof c.desire !== 'number') return null;
+  const out = {};
+  for (const f of TENSION_STATE_FIELDS) {
+    if (c[f] !== undefined) out[f] = structuredClone(c[f]);
+  }
+  return out;
+}
+function applyTensionFields(c, tension) {
+  if (!c || !tension) return;
+  for (const f of TENSION_STATE_FIELDS) {
+    if (tension[f] !== undefined) c[f] = structuredClone(tension[f]);
+  }
 }
 
 function chatLinesOf(chat, characterName, playerName) {
@@ -361,6 +384,7 @@ export function createUiActions(deps) {
       if (sessionState.angela.tier) c.tier = sessionState.angela.tier;
       c.note = sessionState.angela.note ?? '';
       c.dilemma = sessionState.angela.dilemma ?? '';
+      applyTensionFields(c, sessionState.angela.tension);
       c.present = true;
     }
     state.present = [character];
@@ -380,6 +404,7 @@ export function createUiActions(deps) {
     if (c.tier) sessionState.angela.tier = c.tier;
     sessionState.angela.note = c.note ?? '';
     sessionState.angela.dilemma = c.dilemma ?? '';
+    sessionState.angela.tension = tensionFieldsOf(c);
     sessionState.angela.memories = (state.memories ?? []).map((m) => m.text);
     sessionState.promises = state.promises ?? [];
     sessionState.chat = state.chat?.[character] ?? null;
@@ -540,8 +565,9 @@ export function createUiActions(deps) {
           affinity: c.affinity,
           // Non-looping characters (no tier in the archive) show no autonomy line.
           autonomy: seedChar?.tier
-            ? { tier: c.tier, deviation: c.deviation, pressure: c.pressure, defense: c.defense }
+            ? { tier: c.tier, deviation: c.deviation }
             : null,
+          tension: c.tension ?? null,
           lastEncounter: last
             ? { day: last.day ?? 1, phase: phaseLabel(last.time_of_day), sceneTitle: last.scene_title ?? '' }
             : null,
@@ -672,7 +698,7 @@ export function createUiActions(deps) {
     });
     let newState = result.state;
     if (settlement.advanceDay === true && typeof engine.advanceDay === 'function') {
-      newState = engine.advanceDay(newState);
+      newState = engine.advanceDay(newState, {}, s);
       delete newState.needsDayAdvance;
       delete newState.pendingDayAdvance;
     }
@@ -1498,6 +1524,7 @@ function nowText(now, timezone, language) {
         if (angela.tier) c.tier = angela.tier;
         if (angela.note) c.note = angela.note;
         if (angela.dilemma) c.dilemma = angela.dilemma;
+        applyTensionFields(c, angela.tension);
         for (const text of angela.memories ?? []) {
           state.memories.push({ turn: 0, text, characters: [receptionName] });
         }
@@ -1754,7 +1781,7 @@ function nowText(now, timezone, language) {
         });
         const out = await complete(messages, engine.CHAT_SCHEMA);
         const result = engine.applyChatSettlement(state, character, out, {
-          kind: 'opening', replyId: randomUUID(), at: nowDate.toISOString(),
+          kind: 'opening', seed: seed(), replyId: randomUUID(), at: nowDate.toISOString(),
           phaseLabel: scene.phase, storyMark, sessionTag: sessionId,
         });
         if (!result.reply) throw fail('chatNoReply');
@@ -1813,7 +1840,7 @@ function nowText(now, timezone, language) {
       });
       const out = await complete(messages, engine.CHAT_SCHEMA);
       const result = engine.applyChatSettlement(state, character, out, {
-        kind: 'opening', replyId: randomUUID(), at: now.toISOString(),
+        kind: 'opening', seed: seed(), replyId: randomUUID(), at: now.toISOString(),
         phaseLabel: scene.phase, storyMark,
       });
       if (!result.reply) throw fail('chatNoReply');
@@ -1877,7 +1904,7 @@ function nowText(now, timezone, language) {
             throw Object.assign(new Error(userFacingError(err, language())), { userFacing: true });
           }
           const result = engine.applyChatSettlement(state, character, out, {
-            kind: 'reply', guestText: message,
+            kind: 'reply', seed: seed(), guestText: message,
             guestId: args.turnId ?? randomUUID(), replyId: randomUUID(),
             at: nowDate.toISOString(), phaseLabel: scene.phase,
             storyMark: receptionStoryMark(args.reception),
@@ -1960,7 +1987,7 @@ function nowText(now, timezone, language) {
         const turnId = args.turnId ?? randomUUID();
         const needDeep = out?.needDeep === true;
         const result = engine.applyChatSettlement(state, character, out, {
-          kind: 'reply', guestText: message,
+          kind: 'reply', seed: seed(), guestText: message,
           guestId: turnId, replyId: randomUUID(),
           at: now.toISOString(), phaseLabel: scene.phase,
           storyMark: state.turn ?? 0,
@@ -2064,7 +2091,7 @@ function nowText(now, timezone, language) {
         }
         const needDeep = out?.needDeep === true && !finalSupplement;
         const result = engine.applyChatSettlement(state, character, out, {
-          kind: 'reply', replyId: randomUUID(),
+          kind: 'reply', seed: seed(), replyId: randomUUID(),
           at: now.toISOString(), phaseLabel: scene.phase,
           storyMark: state.turn ?? 0,
           settle: !needDeep,

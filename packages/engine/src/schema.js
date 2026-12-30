@@ -1,4 +1,5 @@
-import { TIERS, PRESSURE_LEVELS, DEFENSE_LEVELS } from './constants.js';
+import { TIERS } from './constants.js';
+import { TENSION_SHIFT_SCHEMA } from './tension.js';
 
 const stringArray = { type: 'array', items: { type: 'string' } };
 
@@ -23,7 +24,7 @@ export const SETTLEMENT_SCHEMA = {
     timeOfDay: { type: 'string' },
     advanceDay: {
       type: 'boolean',
-      description: '本幕跨入新的一天（循环重置）时为 true，其余省略。跨天结算由代码执行：档位不回落、偏离打折、压力/防御回基线。',
+      description: '本幕跨入新的一天（循环重置）时为 true，其余省略。跨天结算由代码执行：档位不回落、偏离打折、张力账按档位回落或衰减修复。',
     },
     options: {
       type: 'array',
@@ -60,8 +61,10 @@ export const SETTLEMENT_SCHEMA = {
           present: { type: 'boolean' },
           affinityDelta: { type: 'number' },
           deviationDelta: { type: 'number' },
-          pressure: { type: 'string', enum: PRESSURE_LEVELS },
-          defense: { type: 'string', enum: DEFENSE_LEVELS },
+          // Tension ledger report (tension.js): only for characters
+          // present or making a key decision this turn; guardShift
+          // only for present interaction with the player.
+          ...TENSION_SHIFT_SCHEMA,
           note: { type: 'string', description: '他对玩家的印象（可见层）。' },
           dilemma: { type: 'string', description: '他自身正面对的拉扯（可见层），没有就留空。' },
           condition: { type: 'string' },
@@ -76,7 +79,7 @@ export const SETTLEMENT_SCHEMA = {
           },
           tierUp: {
             type: 'boolean',
-            description: '申请升一档。仅当 pressure=临界 且 defense=彻底崩解 时代码闸门放行，一次一级、只升不降。',
+            description: '申请升一档。仅当压力 ≥85 且防御完整度 ≤15 时代码闸门放行，一次一级、只升不降。',
           },
           requestedTier: { type: 'string', enum: TIERS },
         },

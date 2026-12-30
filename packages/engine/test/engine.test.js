@@ -73,7 +73,8 @@ test('buildPrompt: focal public archive in full, engine archive never fed', () =
   assert.doesNotMatch(user, /DOLORES-PUBLIC/);
   assert.match(user, /Dolores/);
   // Engine layer contributes only the state line.
-  assert.match(user, /档位 脚本，偏离 0，压力 平稳，防御 完好/);
+  assert.match(user, /档位 脚本，偏离 0，对玩家好感 0，在场/);
+  assert.match(user, /张力账（引擎层）：Angela渴望 32，自我调节 70，压力 20，防御完整度 85/);
   assert.match(system, /停链等待/);
 });
 
@@ -89,12 +90,14 @@ test('SETTLEMENT_SCHEMA shape', () => {
 
 // --- tier double gate --------------------------------------------------------
 
-test('tier-up blocked unless pressure=临界 and defense=彻底崩解', () => {
-  const s = journeyState();
-  for (const [pressure, defense] of [['承压', '彻底崩解'], ['临界', '崩解'], ['平稳', '完好']]) {
+test('tier-up blocked unless pressure >= 85 and defense <= 15', () => {
+  for (const [pressure, defense] of [[84, 15], [85, 16], [20, 85]]) {
+    const s = journeyState();
+    Object.assign(s.characters.Dolores, { pressure, defense, desire: 100 });
     const { state, rejected } = applySettlement(s, baseSettlement({
-      characterUpdates: [{ name: 'Dolores', pressure, defense, tierUp: true }],
+      characterUpdates: [{ name: 'Dolores', tierUp: true }],
     }), { seed });
+    // Desire at its threshold is loss of control, never tier-up.
     assert.equal(state.characters.Dolores.tier, '漂移', `${pressure}/${defense}`);
     assert.ok(rejected.some((r) => r.what.includes('tier')));
   }
@@ -102,9 +105,10 @@ test('tier-up blocked unless pressure=临界 and defense=彻底崩解', () => {
 
 test('tier-up passes the double gate, exactly one step, never down', () => {
   const s = journeyState();
+  Object.assign(s.characters.Dolores, { pressure: 85, defense: 15 });
   // Requesting a two-step jump still only rises one level.
   const up = applySettlement(s, baseSettlement({
-    characterUpdates: [{ name: 'Dolores', pressure: '临界', defense: '彻底崩解', requestedTier: '变质' }],
+    characterUpdates: [{ name: 'Dolores', requestedTier: '变质' }],
   }), { seed });
   assert.equal(up.state.characters.Dolores.tier, '觉醒');
   assert.ok(up.rejected.some((r) => r.reason.includes('一次只升一级')));
@@ -266,7 +270,7 @@ test('applySettlement logs due interlocks and starts the cooldown', () => {
 
 // --- advanceDay ----------------------------------------------------------------------------
 
-test('advanceDay: deviation discounted by tier, pressure/defense baselines', () => {
+test('advanceDay: deviation discounted by tier, tension falls back per tier', () => {
   const s = journeyState();
   const set = (name, patch) => { s.characters[name] = { ...s.characters[name], ...patch }; };
   set('Angela', { tier: '脚本', deviation: 80, pressure: '临界', defense: '崩解' });
@@ -279,21 +283,24 @@ test('advanceDay: deviation discounted by tier, pressure/defense baselines', () 
 
   const next = advanceDay(s);
   assert.equal(next.day, s.day + 1);
+  // Legacy enums migrate on the way in （临界 85 / 崩解 30 / 彻底崩解 10),
+  // then each tier falls back: 脚本 full reset, 漂移 residue caps,
+  // 觉醒/变质 carry (a day of pressure decay, defense not refilled).
   assert.deepEqual(
     [next.characters.Angela.deviation, next.characters.Angela.pressure, next.characters.Angela.defense],
-    [0, '平稳', '完好'],
+    [0, 20, 85],
   );
   assert.deepEqual(
     [next.characters.Dolores.deviation, next.characters.Dolores.pressure, next.characters.Dolores.defense],
-    [15, '轻微', '动摇'],
+    [15, 40, 40],
   );
   assert.deepEqual(
     [next.characters.Maeve.deviation, next.characters.Maeve.pressure, next.characters.Maeve.defense],
-    [35, '平稳', '崩解'],
+    [35, 61, 10],
   );
   assert.deepEqual(
     [next.characters.Ford.deviation, next.characters.Ford.pressure, next.characters.Ford.defense],
-    [50, '临界', '彻底崩解'],
+    [50, 61, 10],
   );
   // Tiers never fall, input untouched.
   assert.equal(next.characters.Maeve.tier, '觉醒');
@@ -440,7 +447,7 @@ test('non-looping characters keep tier null and skip deviation/tier settlement',
   const { state, rejected } = applySettlement(
     { ...s, phase: 'journey', turn: 3 },
     baseSettlement({
-      characterUpdates: [{ name: 'Robert Ford', deviationDelta: 50, tierUp: true, pressure: '临界', defense: '彻底崩解' }],
+      characterUpdates: [{ name: 'Robert Ford', deviationDelta: 50, tierUp: true }],
     }),
     { seed: fordSeed },
   );

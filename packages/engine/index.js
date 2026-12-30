@@ -2,6 +2,11 @@ export { createInitialState, advanceDay } from './src/state.js';
 export { buildPrompt } from './src/prompt.js';
 export { SETTLEMENT_SCHEMA } from './src/schema.js';
 export { applySettlement, playerDilemmaAllowed } from './src/settlement.js';
+export {
+  ensureTension, initialTension, applyTensionUpdate, advanceTensionDay,
+  tensionExcluded, tensionTrend, tensionView, hasTension,
+  TENSION_FIELDS, TENSION_DEFAULTS,
+} from './src/tension.js';
 export { settlementViolations } from './src/violations.js';
 export { projectVisibleState } from './src/projection.js';
 export { dueInterlocks } from './src/interlocks.js';

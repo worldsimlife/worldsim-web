@@ -47,16 +47,20 @@ const visible = projectVisibleState(next, seed);          // 给 API/UI
 - `dueInterlocks(state, seed)` — 到期互锁节点（副本）：时段×地点确定性到期、
   公共地点、冷却 4 幕、同节点同日一次、私密地点不触发、接待阶段不触发。
   纯函数不改状态；落账记录在 `applySettlement` 里。
-- `advanceDay(state, opts?)` — 跨天结算，返回新状态：档位不回落，偏离按档位
-  打折（脚本×0、漂移×0.3、觉醒×0.7、变质×1），压力/防御回基线
-  （脚本彻底、漂移保留轻微、觉醒防御崩解保留、变质不回）。
+- `advanceDay(state, opts?, seed?)` — 跨天结算，返回新状态：档位不回落，偏离按档位
+  打折（脚本×0、漂移×0.3、觉醒×0.7、变质×1），张力账按档位回落
+  （脚本全复位、漂移留残、觉醒/变质全带过去），非循环角色只衰减修复。
+  seed 带 pack 的张力初值覆盖与 `chat.exclude`。
 
 ## State 形状
 
 ```js
 { packId, phase: 'reception'|'journey', day, timeOfDay, location, sceneTitle, turn,
   player: { name, identity, outfit: [], inventory: [], money, stamina, reputation },
-  characters: { [name]: { tier, deviation, pressure, defense, affinity, note, dilemma,
+  characters: { [name]: { tier, deviation, affinity, note, dilemma,
+                          // 张力账（tension.js）：六属性 + feeling + 对玩家戒备
+                          desire, restraint, pressure, defense, afterglow, threshold,
+                          feeling, guard, tensionLedger, tensionDay,
                           outfit: [], items: [], present, lastSeenTurn, condition } },
   present: [names],
   promises: [{ id, from, to, text, status: 'open'|'fulfilled', turn }],
@@ -67,9 +71,9 @@ const visible = projectVisibleState(next, seed);          // 给 API/UI
   options: [3 条], lastNarration }   // 契约外的两个附加字段，界面每轮都要用
 ```
 
-枚举（中文为规范值，英文别名入账时自动归一）：
-档位 `脚本 → 漂移 → 觉醒 → 变质`；压力 `平稳/轻微/承压/临界`；
-防御 `完好/动摇/崩解/彻底崩解`。
+档位枚举（中文为规范值，英文别名入账时自动归一）：`脚本 → 漂移 → 觉醒 → 变质`。
+压力/防御是张力账的 0〜100 数值（`docs/TENSION-PRESSURE.md`）；旧四档枚举
+（平稳/轻微/承压/临界、完好/动摇/崩解/彻底崩解）只在存量旅程读时迁移用。
 
 ## Seed 形状（pack-import 产出）
 

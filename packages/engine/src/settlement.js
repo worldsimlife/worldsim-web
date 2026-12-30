@@ -1,7 +1,7 @@
+import { TIERS, fallbackOptions, normalizeTier } from './constants.js';
 import {
-  TIERS, fallbackOptions,
-  normalizeTier, normalizePressure, normalizeDefense,
-} from './constants.js';
+  ensureTension, applyTensionUpdate, tensionExcluded,
+} from './tension.js';
 import { languageOf } from './language.js';
 import { dueInterlocks } from './interlocks.js';
 import { migrateLedger, syncDerived, setOutfit, addCarried, removeCarried } from './items.js';
@@ -54,6 +54,7 @@ export function applySettlement(state, settlement, ctx = {}) {
 
   const next = structuredClone(state);
   migrateLedger(next);
+  ensureTension(next, ctx.seed ?? null);
   const narration = settlement.narration;
   const seed = ctx.seed ?? null;
   const knownNames = Object.keys(next.characters);
@@ -122,6 +123,16 @@ export function applySettlement(state, settlement, ctx = {}) {
   }
 
   // --- character updates ----------------------------------------------------
+  // Tension reporting scope: present characters, plus whoever made a
+  // key decision this turn (decisions). Everyone else's tension
+  // fields are dropped at the gate; guard only moves in present
+  // interaction with the player.
+  const decisionNames = new Set(
+    decisions
+      .filter((d) => isPlainObject(d) && d.character)
+      .slice(0, 3)
+      .map((d) => canon(d.character)),
+  );
   for (const update of Array.isArray(settlement.characterUpdates) ? settlement.characterUpdates : []) {
     if (!isPlainObject(update) || !update.name) {
       reject('characterUpdates', '条目缺少 name');
@@ -142,15 +153,29 @@ export function applySettlement(state, settlement, ctx = {}) {
       // a model-filled delta for them is cleared, not accumulated.
       c.deviation = roundInt(clamp((c.deviation ?? 0) + update.deviationDelta, 0, 100));
     }
-    if (update.pressure !== undefined) {
-      const p = normalizePressure(update.pressure);
-      if (p) c.pressure = p;
-      else reject(`character:${update.name}.pressure`, `压力值不在枚举内：${update.pressure}`);
-    }
-    if (update.defense !== undefined) {
-      const d = normalizeDefense(update.defense);
-      if (d) c.defense = d;
-      else reject(`character:${update.name}.defense`, `防御值不在枚举内：${update.defense}`);
+    // Tension ledger (same account chat settles into).
+    const tensionFields = [
+      'desireShift', 'restraintShift', 'pressureShift', 'defenseShift',
+      'guardShift', 'released', 'feeling', 'pressure', 'defense',
+    ];
+    if (tensionFields.some((f) => update[f] !== undefined)) {
+      if (tensionExcluded(seed, update.name)) {
+        reject(`character:${update.name}.tension`, '该角色不进张力账（chat.exclude / 玩家位），不报数');
+      } else if (!c.present && !decisionNames.has(update.name)) {
+        reject(
+          `character:${update.name}.tension`,
+          '不在场且本幕未做关键决定，张力字段不入账',
+        );
+      } else {
+        const { moved, notes } = applyTensionUpdate(next, c, update, {
+          source: 'main',
+          allowGuard: !!c.present,
+        });
+        if (moved) applied.push(`character:${update.name}.tension`);
+        for (const note of notes) {
+          reject(`character:${update.name}.tension`, note);
+        }
+      }
     }
     for (const field of ['note', 'dilemma', 'condition']) {
       if (typeof update[field] === 'string') c[field] = update[field];
@@ -185,8 +210,9 @@ export function applySettlement(state, settlement, ctx = {}) {
       }
     }
 
-    // Tier-up: the only entrance is the double gate, checked against the
-    // post-update pressure/defense. One step, never down.
+    // Tier-up: the only entrance is the numeric double gate, checked
+    // against post-update pressure/defense integrity. One step, never
+    // down. Desire at its threshold is loss of control, not tier-up.
     const requested = normalizeTier(update.requestedTier ?? update.tier);
     if (!c.tier && (update.tierUp === true || requested)) {
       reject(`character:${update.name}.tier`, '非循环角色不参与自主性档位结算');
@@ -196,10 +222,10 @@ export function applySettlement(state, settlement, ctx = {}) {
         reject(`character:${update.name}.tier`, '档位只升不降');
       } else if (currentIdx >= TIERS.length - 1) {
         reject(`character:${update.name}.tier`, '已是最高档位');
-      } else if (c.pressure !== '临界' || c.defense !== '彻底崩解') {
+      } else if (!(c.pressure >= 85 && c.defense <= 15)) {
         reject(
           `character:${update.name}.tier`,
-          `双门槛未满足（压力=${c.pressure}，防御=${c.defense}；须压力=临界且防御=彻底崩解）`,
+          `双门槛未满足（压力=${c.pressure}，防御完整度=${c.defense}；须压力≥85且防御完整度≤15）`,
         );
       } else {
         c.tier = TIERS[currentIdx + 1];

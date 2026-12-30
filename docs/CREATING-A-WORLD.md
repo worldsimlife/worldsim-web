@@ -225,6 +225,8 @@ CT-01:
 
 **别名** `pack.json` 的 `aliases`：`{ "Angela": ["安吉拉"] }`，中文名、简称放这里，叙事里提到别名能归一到角色。
 
+**张力初值** `pack.json` 可选的 `tension` 节：按角色名覆盖六属性与戒备的起始值，如 `{ "Karla": { "desire": 70, "pressure": 60 } }`（字段 `desire/restraint/pressure/defense/afterglow/threshold/guard`，没写的用默认：渴望 32、调节 70、压力 20、防御 85、余韵 0、极限随机 85〜100、戒备 70）。档案不写数值，数值是状态不是设定；机制见 `docs/TENSION-PRESSURE.md`。`chat.exclude` 名单（未成年等）不进这套账。
+
 **语言** `pack.json` 的 `language`（如 `"zh-CN"` / `"en"`）：这个世界的界面与生成语言。档案与设定照你写的语言写即可——模型读原文、用配置语言回答玩家；部署侧可用 `WORLDSIM_LANGUAGE` 覆盖。界面骨架文案有中英两套词表，未覆盖的语言回落中文。
 
 ## 四、接待设计
@@ -366,7 +368,7 @@ CT-01:
 把下面这段连同角色卡/世界书文件一起发给帮你干活的 AI：
 
 ```text
-按 worldsim-web 仓库 docs/CREATING-A-WORLD.md 的规范，把我给的
+按 worldsim 仓库 docs/CREATING-A-WORLD.md 的规范，把我给的
 SillyTavern 角色卡与世界书转换成一个 world pack 源目录。
 
 要求：

@@ -5,10 +5,13 @@ import { dictionaryKey } from './language.js';
 /** Autonomy tiers, ascending. Tier only ever moves up, one step at a time. */
 export const TIERS = ['脚本', '漂移', '觉醒', '变质'];
 
-/** Pressure levels, ascending. Tier-up gate requires the last one. */
+/** Legacy pressure levels, ascending. Retired as state (pressure is a
+ * 0..100 tension-ledger number now — see tension.js); kept only so
+ * stored journeys migrate by name and old prompts stay readable. */
 export const PRESSURE_LEVELS = ['平稳', '轻微', '承压', '临界'];
 
-/** Defense levels, descending integrity. Tier-up gate requires the last one. */
+/** Legacy defense levels, descending integrity. Retired as state;
+ * kept for migration only, like PRESSURE_LEVELS. */
 export const DEFENSE_LEVELS = ['完好', '动摇', '崩解', '彻底崩解'];
 
 /** Fraction of deviation kept when a day rolls over, per tier. */

@@ -10,7 +10,7 @@
 // language the author wrote them — the model reads them as-is — and
 // one directive in the system prompt tells it which language every
 // player-visible string must come back in. Structured values (JSON
-// keys, enum values such as tier/pressure/defense, ids, character
+// keys, enum values such as tier, ids, character
 // names) are canonical and never translated; only free text follows
 // the configured language.
 
@@ -80,7 +80,7 @@ export function outputLanguageDirective(language) {
     'field. The archives and setting above may be written in another',
     `language; read them as they are and answer in ${name}. Keep structured`,
     'values exactly as the schema gives them: JSON keys, enum values',
-    '(tier / pressure / defense and the like), ids, and character names',
+    '(tier and the like), ids, and character names',
     'are canonical and must not be translated.',
   ].join(' ');
 }

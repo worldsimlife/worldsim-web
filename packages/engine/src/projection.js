@@ -1,5 +1,6 @@
 import { roundInt } from './util.js';
 import { ledgerOf } from './items.js';
+import { ensureTension, tensionView } from './tension.js';
 
 function attitudeLabel(affinity) {
   if (affinity <= -50) return '敌视';
@@ -11,13 +12,16 @@ function attitudeLabel(affinity) {
 
 /**
  * Project state down to what the API/UI may show. Visible layer only:
- * relationships carry attitude/affinity, tier·deviation·pressure·defense
- * as direct values, impression, the character's own pull, outstanding
+ * relationships carry attitude/affinity, tier·deviation, the tension
+ * ledger view (six attributes + feeling + guard + trend arrows, null
+ * for characters outside the account), impression, the character's
+ * own pull, outstanding
  * promises, shared memories, current outfit and carried items; the journey
  * side carries the player's own state. Engine archives, desire-thread
  * assessments and fulfilled promises never leave through here.
  */
 export function projectVisibleState(state, seed) {
+  ensureTension(state, seed);
   const seedCharacters = new Map((seed?.characters ?? []).map((c) => [c.name, c]));
   const openPromises = (state.promises ?? [])
     .filter((p) => p.status === 'open')
@@ -37,8 +41,7 @@ export function projectVisibleState(state, seed) {
     affinity: roundInt(c.affinity ?? 0),
     tier: c.tier,
     deviation: roundInt(c.deviation ?? 0),
-    pressure: c.pressure,
-    defense: c.defense,
+    tension: tensionView(c),
     note: c.note ?? '',
     dilemma: c.dilemma ?? '',
     condition: c.condition ?? '',
