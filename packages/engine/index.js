@@ -11,7 +11,9 @@ export {
 } from './src/constants.js';
 export { buildReceptionPrompt, RECEPTION_SCHEMA } from './src/reception.js';
 export {
-  CHAT_EMOTIONS, CHAT_SCHEMA, buildChatPrompt, applyChatSettlement,
+  CHAT_EMOTIONS, CHAT_SCHEMA, CHAT_TURN_SCHEMA, buildChatPrompt,
+  buildChatFastPrompt, buildChatDeepPrompt, chatCoreLines, chatDeepIndex,
+  chatDeepBlocks, chatPendingDeep, MAX_CHAT_SUPPLEMENTS, applyChatSettlement,
   chatCharacters, chatConfigFor, chatRecord, chatOpeningDue, chatStoryMark,
   chatExcludedNames, isChatExcluded, hasMetCharacter, chatEligible,
   chatHasPresetPortrait, chatPortraitPrompt,
@@ -22,3 +24,7 @@ export {
   dictionaryKey, languageName, outputLanguageDirective,
 } from './src/language.js';
 export { residueOf, residueLines, sanitizeResidueTrace, RESIDUE_KEEP, RESIDUE_MERGE_AT } from './src/residue.js';
+export {
+  OPTIONS_SCHEMA, buildOptionsPrompt, normalizeOptions,
+  chatSeqOf, optionsChatSeq, freshChatSince, optionsStale,
+} from './src/options.js';

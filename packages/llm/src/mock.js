@@ -7,6 +7,53 @@
  * journey; journey turns play a town scene with a promise of their own.
  */
 export function mockComplete(messages, schema) {
+  if (schema?.title === 'WorldSimChatTurn') {
+    const text = messages.map((m) => m.content ?? '').join('\n');
+    const field = (name) => text.match(new RegExp(`^${name}:\\s*(.*)$`, 'm'))?.[1]?.trim();
+    const character = field('chatCharacter') || 'Angela';
+    const playerName = field('playerName') || 'Guest';
+    const guestLine = text.split('这一句】').pop() ?? '';
+    if (field('chatKind') === 'deep') {
+      const recalled = text.includes('明早陪他去车站');
+      return {
+        segments: [
+          { emotion: 'thinking', text: '她垂下眼，像把那句话从日子里捞回来。' },
+          { emotion: 'happy', text: recalled ? '「明早陪你去车站——我答应过的，没忘。」' : '「我想起来了，那件事我一直记着。」' },
+        ],
+        needDeep: false,
+        affinityDelta: 1,
+        impression: '他把答应过的事认真放在心上。',
+        promiseUpdates: [],
+        memoryNote: '',
+      };
+    }
+    // Fast segment: asking after an old promise needs the ledger;
+    // anything else settles here as the final segment.
+    if (/还记得|记得.*答应|答应过|承诺过/.test(guestLine)) {
+      return {
+        segments: [
+          { emotion: 'thinking', text: '她看着你，笑意慢慢收住。' },
+          { emotion: 'neutral', text: '「你问这个，是怕我忘了？」' },
+        ],
+        needDeep: true,
+        deepSections: ['承诺账本', '共同记忆'],
+      };
+    }
+    const wantsPromise = /答应|承诺|明早|明天/.test(guestLine);
+    return {
+      segments: [
+        { emotion: 'thinking', text: '她看着你，像在掂量这句话的分量。' },
+        { emotion: 'happy', text: wantsPromise ? '「好。明早，我陪你去。」' : '「说下去，我在听。」' },
+      ],
+      needDeep: false,
+      affinityDelta: 1,
+      impression: '他愿意把心里话说给她听。',
+      promiseUpdates: wantsPromise
+        ? [{ action: 'add', from: character, to: playerName, text: '明早陪他去车站' }]
+        : [],
+      memoryNote: wantsPromise ? `${character}在近距离交谈中答应明早陪${playerName}去车站` : '',
+    };
+  }
   if (schema?.title === 'WorldSimChat') {
     const text = messages.map((m) => m.content ?? '').join('\n');
     const field = (name) => text.match(new RegExp(`^${name}:\\s*(.*)$`, 'm'))?.[1]?.trim();
@@ -34,6 +81,16 @@ export function mockComplete(messages, schema) {
         ? [{ action: 'add', from: character, to: playerName, text: '明早陪他去车站' }]
         : [],
       memoryNote: wantsPromise ? `${character}在近距离交谈中答应明早陪${playerName}去车站` : '',
+    };
+  }
+  if (schema?.title === 'WorldSimOptions') {
+    const text = messages.map((m) => m.content ?? '').join('\n');
+    const fresh = text.split('刚说过的话').pop() ?? '';
+    const promised = /答应|明早|陪你|陪他/.test(fresh);
+    return {
+      options: promised
+        ? ['就按刚才答应的来', '先把这件事放一放，看看周围', '问她刚才那句话还算不算数']
+        : ['顺着刚才的话说下去', '先观察周围，不急着开口', '换个位置，留意其他人的动静'],
     };
   }
   if (schema?.title === 'WorldSimReceptionTurn') {

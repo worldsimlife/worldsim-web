@@ -216,8 +216,10 @@ function HomeView({ ui, packId, onStart, onPlay }: { ui: PackUi; packId: string;
   const archiveRef = useRef<HTMLElement>(null);
 
   const loadSave = useMutation({
+    meta: { skipAutoInvalidate: true },
     mutationFn: (saveId: string) => api.loadSave({ saveId }),
     onSuccess: (detail) => {
+      void queryClient.invalidateQueries({ queryKey: ["journey", detail.journey.id], refetchType: "none" });
       queryClient.setQueryData(["journey", detail.journey.id], detail);
       void queryClient.invalidateQueries({ queryKey: ["home"] });
       onPlay(detail.journey.id);
@@ -226,6 +228,7 @@ function HomeView({ ui, packId, onStart, onPlay }: { ui: PackUi; packId: string;
   });
 
   const deleteSave = useMutation({
+    meta: { skipAutoInvalidate: true },
     mutationFn: (saveId: string) => api.deleteSave({ saveId }),
     onSuccess: () => {
       setConfirmDeleteSave(null);
@@ -667,12 +670,21 @@ function PlayView({ ui, packId, journeyId, restorePosition, onExit, onForked }: 
   // 覆盖、互不清零（单值状态会让先点的占位提前恢复可点、后返回
   // 的把还在生成的清掉）。结果同样按 vars.turnNo 落位。
   const [stillBusyTurns, setStillBusyTurns] = useState<ReadonlySet<number>>(new Set());
+  // 缓存更新一律精确到真正变了的那份（setQueryData 就地合并 /
+  // 点名 invalidate），不靠整页失效重拉：停留的页面不重画，
+  // 离开再回来也不必等刷新。服务端不推失效（推失效会让宿主
+  // 换文档全刷），到达全靠这里的本地失效；meta 让部署适配层
+  // 跳过自动失效——每个 mutation 的 onSuccess 已经交代清楚。
   const generateStill = useMutation({
+    meta: { skipAutoInvalidate: true },
     mutationFn: (vars: { turnNo: number; regenerate: boolean }) =>
       api.generateStill({ journeyId, ...vars }),
     onMutate: (vars) =>
       setStillBusyTurns((prev) => new Set(prev).add(vars.turnNo)),
     onSuccess: (data, vars) => {
+      // 先点名标脏再就地合并，合并随即清掉标脏：这份缓存本地
+      // 已更新，不必再整份重拉。
+      void queryClient.invalidateQueries({ queryKey: ["journey", journeyId], refetchType: "none" });
       queryClient.setQueryData<Detail>(["journey", journeyId], (old) =>
         old
           ? {
@@ -707,16 +719,22 @@ function PlayView({ ui, packId, journeyId, restorePosition, onExit, onForked }: 
   // 滚动容器是 SDK 根元素而非 window：锚定补页前最旧一幕的位置，
   // 补入后按位置差补偿，正在读的那一幕留在原地。
   const prependAnchorRef = useRef<{ idx: number; top: number } | null>(null);
+  // 同一 beforeIdx 只请求一次：补页返回空（或没推进）时哨兵还
+  // 贴着顶部，也不许自己循环重查。失败才放行，下次滚动再试。
+  const earlierRequestRef = useRef<number | null>(null);
 
   const advance = useMutation({
+    meta: { skipAutoInvalidate: true },
     mutationFn: (vars: PendingAdvance) =>
       api.advance({ journeyId, action: vars.action, turnId: vars.turnId }),
     onSuccess: (data, vars) => {
       // 服务端只回最近一窗；与已加载幕次合并，新幕只追加渲染。
+      void queryClient.invalidateQueries({ queryKey: ["journey", journeyId], refetchType: "none" });
       queryClient.setQueryData<Detail>(["journey", journeyId], (old) =>
         old ? { ...data, turns: mergeTurns(old.turns, data.turns) } : data,
       );
-      void queryClient.invalidateQueries({ queryKey: ["home"] });
+      // 门槛不在眼前：只标脏，回去时再取，不在舞台上整页重拉。
+      void queryClient.invalidateQueries({ queryKey: ["home"], refetchType: "none" });
       setActionText("");
       setPending((p) => (p?.turnId === vars.turnId ? null : p));
       setFailedAdvance((f) => (f?.turnId === vars.turnId ? null : f));
@@ -726,6 +744,10 @@ function PlayView({ ui, packId, journeyId, restorePosition, onExit, onForked }: 
       setError("");
     },
     onError: (e, vars) => {
+      // 这一幕可能已落库只是回程断了：标脏待下次进入时对齐，
+      // 不在失败当下整份重拉正在读的舞台。
+      void queryClient.invalidateQueries({ queryKey: ["journey", journeyId], refetchType: "none" });
+      void queryClient.invalidateQueries({ queryKey: ["home"], refetchType: "none" });
       const message = friendlyError(
         e,
         s.sceneFrozenRetry,
@@ -738,6 +760,7 @@ function PlayView({ ui, packId, journeyId, restorePosition, onExit, onForked }: 
   });
 
   const loadEarlier = useMutation({
+    meta: { skipAutoInvalidate: true },
     mutationFn: (beforeIdx: number) =>
       api.getEarlierTurns({ journeyId, beforeIdx, limit: 20 }),
     onSuccess: (data) => {
@@ -749,12 +772,69 @@ function PlayView({ ui, packId, journeyId, restorePosition, onExit, onForked }: 
     },
     onError: () => {
       prependAnchorRef.current = null;
+      earlierRequestRef.current = null;
     },
   });
+
+  // 选项在呈现时判断水位：进舞台时服务端已标 optionsStale，
+  // 关聊聊回来时直接问服务端（整数比较，无新聊天不生成）。
+  // 生成期间选项区等待，自由输入照常可用；失败静默留旧选项，
+  // 同一幕同一入口只问一次，不循环重试。
+  const optionsAskRef = useRef<string | null>(null);
+  const [optionsWaiting, setOptionsWaiting] = useState(false);
+  const refreshOptions = useMutation({
+    meta: { skipAutoInvalidate: true },
+    mutationFn: () => api.refreshOptions({ journeyId }),
+    onSuccess: (data) => {
+      if (!data.refreshed) return;
+      void queryClient.invalidateQueries({ queryKey: ["journey", journeyId], refetchType: "none" });
+      queryClient.setQueryData<Detail>(["journey", journeyId], (old) =>
+        old
+          ? {
+              ...old,
+              optionsStale: false,
+              turns: old.turns.map((t) =>
+                t.idx === data.turnNo ? { ...t, choices: data.choices } : t,
+              ),
+            }
+          : old,
+      );
+    },
+  });
+  useEffect(() => {
+    if (!refreshOptions.isPending) {
+      setOptionsWaiting(false);
+      return;
+    }
+    // 服务端无新聊天时秒回，不闪等待行；真生成才呈现等待。
+    const timer = setTimeout(() => setOptionsWaiting(true), 400);
+    return () => clearTimeout(timer);
+  }, [refreshOptions.isPending]);
+  const detailStale = detail.data?.optionsStale ?? false;
+  const detailLastIdx = detail.data?.turns[detail.data.turns.length - 1]?.idx ?? -1;
+  const prevChatTargetRef = useRef<string | null>(null);
+  const chatCloseCountRef = useRef(0);
+  useEffect(() => {
+    const prev = prevChatTargetRef.current;
+    prevChatTargetRef.current = chatTarget;
+    if (prev && !chatTarget) chatCloseCountRef.current += 1;
+    if (chatTarget || pending || !detail.data) return;
+    const key = detailStale
+      ? `${journeyId}:${detailLastIdx}:stale:${chatCloseCountRef.current}`
+      : chatCloseCountRef.current > 0
+        ? `${journeyId}:${detailLastIdx}:close:${chatCloseCountRef.current}`
+        : null;
+    if (!key || optionsAskRef.current === key) return;
+    optionsAskRef.current = key;
+    refreshOptions.mutate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatTarget, detailStale, detailLastIdx, journeyId, pending]);
 
   function requestEarlier() {
     const oldest = detail.data?.turns[0];
     if (!oldest || oldest.idx <= 0 || loadEarlier.isPending) return;
+    if (earlierRequestRef.current === oldest.idx) return;
+    earlierRequestRef.current = oldest.idx;
     const el = document.querySelector(`[data-turn-idx="${oldest.idx}"]`);
     prependAnchorRef.current = el
       ? { idx: oldest.idx, top: el.getBoundingClientRect().top }
@@ -1253,8 +1333,14 @@ function PlayView({ ui, packId, journeyId, restorePosition, onExit, onForked }: 
         )}
       </div>
 
-      {/* 行动入口：观察、交谈、移动、等待都可以，不必是两难 */}
-      {!busy && choices.length > 0 && (
+      {/* 行动入口：观察、交谈、移动、等待都可以，不必是两难。
+          聊天后选项重写期间这里等待，自由输入不受影响。 */}
+      {!busy && optionsWaiting && (
+        <p role="status" className="mx-auto mt-10 max-w-2xl font-serif text-base text-[var(--dim)]">
+          <span className="pulse-dot">{s.optionsRefreshing}</span>
+        </p>
+      )}
+      {!busy && !optionsWaiting && choices.length > 0 && (
         <div className="mx-auto mt-10 grid max-w-2xl gap-2.5 sm:grid-cols-2">
           {choices.map((choice) => (
             <button
@@ -1414,11 +1500,17 @@ function WorldDrawer({
   const [notice, setNotice] = useState("");
   const [confirmFork, setConfirmFork] = useState<number | null>(null);
   const fork = useMutation({
+    meta: { skipAutoInvalidate: true },
     mutationFn: (turnNo: number) => api.forkJourney({ journeyId: journey.id, turnNo }),
     onSuccess: (data) => {
+      const forkedId = (data as { journey: { id: string } }).journey.id;
+      // 分叉详情随返回值直接落缓存，进新旅程不用等整页重拉。
+      void queryClient.invalidateQueries({ queryKey: ["journey", forkedId], refetchType: "none" });
+      queryClient.setQueryData(["journey", forkedId], data);
+      void queryClient.invalidateQueries({ queryKey: ["home"], refetchType: "none" });
       setConfirmFork(null);
       onClose();
-      onForked((data as { journey: { id: string } }).journey.id);
+      onForked(forkedId);
     },
     onError: (e) => setNotice(e instanceof Error ? e.message : s.forkFailed),
   });
@@ -1450,6 +1542,7 @@ function WorldDrawer({
   });
 
   const saveGame = useMutation({
+    meta: { skipAutoInvalidate: true },
     mutationFn: () => api.saveGame({ journeyId: journey.id, name: saveName.trim() }),
     onSuccess: (data) => {
       setNotice(s.savedAs(data.save.name));
@@ -1459,8 +1552,11 @@ function WorldDrawer({
   });
 
   const deleteJourney = useMutation({
+    meta: { skipAutoInvalidate: true },
     mutationFn: () => api.deleteJourney({ journeyId: journey.id }),
     onSuccess: () => {
+      queryClient.removeQueries({ queryKey: ["journey", journey.id] });
+      queryClient.removeQueries({ queryKey: ["album", journey.id] });
       void queryClient.invalidateQueries({ queryKey: ["home"] });
       onClose();
       onExit();
@@ -2011,6 +2107,7 @@ function AlbumView({ language, packId, journeyId }: { language?: string; packId:
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState<{ src: string; alt: string } | null>(null);
   const remove = useMutation({
+    meta: { skipAutoInvalidate: true },
     mutationFn: (item: AlbumItem) =>
       api.deleteAlbumImage({ journeyId, kind: item.kind, id: item.id }),
     onSuccess: () => {

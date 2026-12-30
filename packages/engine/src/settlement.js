@@ -10,6 +10,7 @@ import {
   canonicalName, aliasesOf, departedIn,
 } from './util.js';
 import { applyResidue } from './residue.js';
+import { chatSeqOf } from './options.js';
 
 /**
  * Pressure ledger gate: a genuine player dilemma only when the player's own
@@ -80,6 +81,9 @@ export function applySettlement(state, settlement, ctx = {}) {
     reject('options', `建议选项须恒为 3 条，收到 ${rawOptions.length} 条，已${rawOptions.length > 3 ? '截断' : '补齐'}`);
   }
   next.options = options;
+  // Options cover all chat up to here (it was echoed into this
+  // turn's prompt); chat after this seq makes them stale at load.
+  next.optionsChatSeq = chatSeqOf(next);
   applied.push('options');
 
   // --- pressure ledger -----------------------------------------------------

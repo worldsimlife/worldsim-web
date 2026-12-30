@@ -21,6 +21,7 @@ import { memoryVisibleTo, scheduleLine, tierCapLine, visibleArchive } from './ti
 import { residueLines } from './residue.js';
 import { wornOf, carriedOf } from './items.js';
 import { languageOf, outputLanguageDirective } from './language.js';
+import { chatSeqOf } from './options.js';
 
 export const CHAT_EMOTIONS = [
   'neutral', 'happy', 'laugh', 'shy', 'surprised',
@@ -88,6 +89,33 @@ export const CHAT_SCHEMA = {
     memoryNote: {
       type: 'string',
       description: '值得长期记住的一句事实；没有就省略。',
+    },
+  },
+};
+
+// Journey replies run two-stage (dual-system chat): a fast reply from
+// a code-derived lean core + a visible-section index, then — only when
+// she judges the line turns on a specific old matter, promise or
+// archive detail — a supplement that retrieves her own ledgers by
+// index id and continues naturally. Settlement fields ride both
+// schemas but are only applied on the final segment (needDeep false,
+// or the supplement cap reached); a needDeep segment settles nothing.
+// Openings and reception chat keep the single-stage CHAT_SCHEMA.
+export const CHAT_TURN_SCHEMA = {
+  ...CHAT_SCHEMA,
+  title: 'WorldSimChatTurn',
+  required: ['segments', 'needDeep'],
+  properties: {
+    ...CHAT_SCHEMA.properties,
+    needDeep: {
+      type: 'boolean',
+      description: '这一句是否涉及索引里某节的具体旧事/承诺/档案细节、且凭精简核心说不准。日常闲聊、眼下场景、核心与最近交谈足够时为 false，克制触发。',
+    },
+    deepSections: {
+      type: 'array',
+      maxItems: 4,
+      description: 'needDeep 为 true 时从目录索引里挑要调取的节 id（原样抄索引里的 id）；false 时省略。',
+      items: { type: 'string' },
     },
   },
 };
@@ -200,6 +228,217 @@ export function chatPortraitPrompt(seed, characterName) {
   ].filter(Boolean).join(' ');
 }
 
+
+// --- dual-system journey replies -------------------------------------------
+// Fast segment: lean core derived in code from the tier-visible archive
+// (personality + surface desire + tone + relationship anchor) plus an
+// index of the visible sections and her ledgers. The tier gate runs
+// before derivation, so a scripted character's core and index never
+// carry the awakened layer, and cross-day raw memories are neither
+// counted nor retrievable for scripted/drift tiers. Deep segment:
+// retrieves only the indexed sections she picked, from her own archive
+// sections / shared memories / promise ledger / residue.
+
+export const MAX_CHAT_SUPPLEMENTS = 2;
+
+const CORE_HEADINGS = [
+  { label: '性格', match: /^性格/, cap: 520 },
+  { label: '表层欲望', match: /^核心欲望/, cap: 320, surfaceOnly: true },
+  { label: '语气', match: /^语气/, cap: 420 },
+  { label: '关系锚点', match: /^关系锚点/, cap: 320 },
+];
+
+function archiveSections(visible) {
+  const sections = [];
+  let current = null;
+  for (const line of String(visible ?? '').split('\n')) {
+    const m = line.match(/^(#{2,4})\s+(.+?)\s*$/);
+    if (m) {
+      current = { id: m[2].trim(), level: m[1].length, bodyLines: [] };
+      sections.push(current);
+    } else if (current) {
+      current.bodyLines.push(line);
+    }
+  }
+  return sections
+    .map((sec) => ({ id: sec.id, level: sec.level, body: sec.bodyLines.join('\n').trim() }))
+    .filter((sec) => sec.body);
+}
+
+// Section-level tier gate, applied before core/index derivation:
+// visibleArchive alone drops a deep heading paragraph but leaves its
+// body to merge into the previous section, so derivation parses the
+// archive into sections first and gates heading + body together.
+// Mirrors tier.js DEEP_LEAD/DEEP_PHRASE for headings.
+const DEEP_HEADING = /^(?:中层|深层|最深|醒悟|日子的既视感|既视感)|醒悟(?:后|期|层|链条|向往)|被(?:反复)?调整|公开抹去/;
+function visibleSections(seedChar, tier) {
+  if (!seedChar?.publicArchive) return [];
+  const awake = !tier || tier === '觉醒' || tier === '变质';
+  return archiveSections(seedChar.publicArchive)
+    .filter((sec) => awake || !DEEP_HEADING.test(sec.id))
+    .map((sec) => ({ ...sec, body: visibleArchive(sec.body, tier).trim() }))
+    .filter((sec) => sec.body);
+}
+
+function coreSectionText(sec, spec) {
+  let body = sec.body;
+  if (spec.surfaceOnly) {
+    const surface = body.split('\n').filter((l) => l.includes('表层'));
+    if (surface.length) body = surface.join('\n');
+  }
+  return body.replace(/\n{3,}/g, '\n\n').slice(0, spec.cap);
+}
+
+/** Lean core lines for the fast/deep prompts, derived from the
+ *  tier-visible archive only. */
+export function chatCoreLines(seed, characterName, tier) {
+  const seedChar = (seed?.characters ?? []).find((c) => c.name === characterName);
+  const sections = visibleSections(seedChar, tier);
+  const lines = [`${characterName}${seedChar?.identity ? `（${seedChar.identity}）` : ''}`];
+  const used = new Set();
+  for (const spec of CORE_HEADINGS) {
+    const sec = sections.find((x) => spec.match.test(x.id) && !used.has(x.id));
+    if (!sec) continue;
+    used.add(sec.id);
+    lines.push(`${spec.label}：${coreSectionText(sec, spec)}`);
+  }
+  if (lines.length === 1 && sections.length) {
+    // A pack whose archive uses none of the usual headings: the first
+    // visible section stands in as the core rather than nothing.
+    lines.push(sections[0].body.slice(0, 640));
+  }
+  return lines;
+}
+
+function sharedMemoriesOf(state, characterName) {
+  return (state.memories ?? []).filter(
+    (m) => Array.isArray(m.characters) && m.characters.includes(characterName),
+  );
+}
+
+function visibleMemoriesOf(state, characterName, tier) {
+  return sharedMemoriesOf(state, characterName)
+    .filter((m) => memoryVisibleTo(m, tier, state.day));
+}
+
+function promisesOf(state, characterName) {
+  return (state.promises ?? []).filter(
+    (pr) => pr.from === characterName || pr.to === characterName,
+  );
+}
+
+/** Index of what the deep segment may retrieve: visible archive
+ *  sections (core sections already fed, so not listed) plus her
+ *  ledgers, each with a count so she can judge whether it is worth
+ *  opening. Tier gating is already applied to every entry. */
+export function chatDeepIndex(state, seed, characterName, options = {}) {
+  const c = state.characters?.[characterName] ?? {};
+  const seedChar = (seed?.characters ?? []).find((x) => x.name === characterName);
+  const present = options.present ?? !!c.present;
+  const entries = [];
+  for (const sec of visibleSections(seedChar, c.tier)) {
+    if (CORE_HEADINGS.some((spec) => spec.match.test(sec.id))) continue;
+    entries.push({ id: sec.id, label: `档案节「${sec.id}」` });
+  }
+  const memories = visibleMemoriesOf(state, characterName, c.tier);
+  if (memories.length) {
+    entries.push({ id: '共同记忆', label: `共同记忆（${memories.length} 条你们共同经历过的事）` });
+  }
+  const promises = promisesOf(state, characterName);
+  if (promises.length) {
+    entries.push({ id: '承诺账本', label: `承诺账本（${promises.length} 条，含已兑现的）` });
+  }
+  if (residueLines(state, characterName).length) {
+    entries.push({ id: '残留记忆', label: '残留记忆（过去日子留下的痕迹）' });
+  }
+  if (present && (state.recentTurns ?? []).length) {
+    entries.push({ id: '最近剧情', label: '最近剧情（眼下场景刚发生的事）' });
+  }
+  if (seed?.settingPublic) {
+    entries.push({ id: '世界公开设定', label: '世界公开设定' });
+  }
+  return entries;
+}
+
+const DEEP_BLOCK_CAP = 1800;
+
+/** Retrieve the indexed sections she picked (ids validated against
+ *  the tier-gated index; unknown ids are dropped). With no valid pick
+ *  her own ledgers stand in, so a needDeep never retrieves nothing. */
+function memoryRelevance(text, query) {
+  const grams = new Set();
+  const clean = String(query ?? '').replace(/[^\p{L}\p{N}]/gu, '');
+  for (let i = 0; i + 2 <= clean.length; i += 1) grams.add(clean.slice(i, i + 2));
+  let score = 0;
+  for (const g of grams) if (String(text).includes(g)) score += 1;
+  return score;
+}
+
+export function chatDeepBlocks(state, seed, characterName, requested, options = {}) {
+  const c = state.characters?.[characterName] ?? {};
+  const seedChar = (seed?.characters ?? []).find((x) => x.name === characterName);
+  const present = options.present ?? !!c.present;
+  const index = chatDeepIndex(state, seed, characterName, { present });
+  const valid = new Set(index.map((e) => e.id));
+  let picks = (Array.isArray(requested) ? requested : [])
+    .filter((id) => typeof id === 'string' && valid.has(id))
+    .slice(0, 4);
+  if (!picks.length) {
+    picks = ['共同记忆', '承诺账本', '残留记忆'].filter((id) => valid.has(id));
+  }
+  const sections = visibleSections(seedChar, c.tier);
+  const blocks = [];
+  for (const id of picks) {
+    let body = '';
+    if (id === '共同记忆') {
+      // Old matters live early in a long ledger: rank by relevance to
+      // the question, keep the latest few for continuity, present in
+      // chronological order. No query overlap falls back to latest.
+      const all = visibleMemoriesOf(state, characterName, c.tier);
+      const scored = all.map((m, i) => ({
+        m, i, score: memoryRelevance(m.text, options.query),
+      }));
+      const relevant = scored.filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score || b.i - a.i).slice(0, 16);
+      const picked = new Map(relevant.map((x) => [x.i, x]));
+      for (const x of scored.slice(-8)) picked.set(x.i, x);
+      const chosen = (relevant.length ? [...picked.values()] : scored.slice(-24))
+        .sort((a, b) => a.i - b.i);
+      body = chosen.map((x) => `- ${x.m.text}`).join('\n');
+    } else if (id === '承诺账本') {
+      body = promisesOf(state, characterName).slice(-20)
+        .map((pr) => `- ${pr.from} 对 ${pr.to}：${pr.text}（${pr.id}，${pr.status === 'open' ? '未了' : '已兑现'}）`)
+        .join('\n');
+    } else if (id === '残留记忆') {
+      body = residueLines(state, characterName).join('\n');
+    } else if (id === '最近剧情') {
+      const recent = (state.recentTurns ?? []).slice(-2);
+      body = recent.map((t, i) => {
+        const full = i === recent.length - 1 ? 600 : 300;
+        const cap = !c.tier || c.tier === '觉醒' || c.tier === '变质'
+          ? full : c.tier === '漂移' ? Math.floor(full / 2) : 0;
+        return `【第${t.day}天·${t.timeOfDay}·${t.location}《${t.sceneTitle ?? ''}》】` +
+          (t.playerAction ? `\n玩家行动：${t.playerAction}` : '') +
+          (cap ? `\n${String(t.narration ?? '').slice(0, cap)}` : '');
+      }).join('\n');
+    } else if (id === '世界公开设定') {
+      body = String(seed?.settingPublic ?? '');
+    } else {
+      body = sections.find((sec) => sec.id === id)?.body ?? '';
+    }
+    if (body.trim()) blocks.push({ id, body: body.trim().slice(0, DEEP_BLOCK_CAP) });
+  }
+  return blocks;
+}
+
+/** The pending supplement marker on a chat record, or null. Stored in
+ *  journey state so a refresh mid-supplement recovers it exactly:
+ *  { turnId, replyId, deepSections, supplementsDone, guestText }. */
+export function chatPendingDeep(state, characterName) {
+  const pending = chatRecord(state, characterName).pendingDeep;
+  return pending && typeof pending.turnId === 'string' ? pending : null;
+}
+
 /** The chat record for one character inside journey state (may be absent
  *  on journeys that predate chat). */
 export function chatRecord(state, characterName) {
@@ -285,6 +524,11 @@ export function buildChatPrompt(state, seed, input) {
   const playerName = state.player?.name ?? 'Guest';
   const phase = input.phaseLabel ?? state.timeOfDay ?? '';
   const opening = input.kind === 'opening';
+  // Dual-system journey replies: 'fast' (lean core + index) and 'deep'
+  // (retrieved sections, supplement). Openings and reception stay
+  // 'full'. input for deep: { deepSections, priorSegments, turnId,
+  // finalSupplement }.
+  const mode = opening || input.reception ? 'full' : (input.mode ?? 'full');
   const reception = input.reception ?? null;
   const present = !!reception || !!c.present;
   const sharedMemories = (state.memories ?? []).filter(
@@ -317,21 +561,27 @@ export function buildChatPrompt(state, seed, input) {
           : input.storyAdvanced
             ? '- 这次由你先开口：2-3 句。自上次交谈之后剧情已经推进，眼下的局面与上次说话时不同了——开场要落在推进后的新局面里（刚发生的事、此刻的场景与时段），不要停留在推进前的话题上；说完停在那里，等他回应。'
             : '- 这次由你先开口：2-3 句，承接眼下的剧情场景与时段，也承接上次交谈与间隔，像重逢时自然说出口的话；说完停在那里，等他回应。'
-      : '- 回复 1-3 句，像当面说话一样有来有往；问句或选择摆到他面前时就停在那里，把话头留给他。',
-    '- 结算稀疏：好感、印象、承诺、记忆只在交谈真正造成变化时才写；承诺只在人物真正许诺时入账。',
+      : mode === 'fast'
+        ? '- 先自然接话：1-3 句真反应，像当面说话一样有来有往，问句或选择摆到他面前时停在那里把话头留给他。你手边只有精简核心与目录索引：日常闲聊、眼下的事、核心与最近交谈足够回答的，就直接说完，needDeep 为 false。只有这一句涉及目录里某节的具体旧事、承诺细节或档案深处、凭核心说不准时，needDeep 才为 true 并在 deepSections 里挑要调取的节——先把话接住，硬事实不要说死，也不要用「让我想想」之类的话占位，稍后你会想起来接着说。触发克制：拿不准算不算具体旧事时，偏向不触发。'
+        : mode === 'deep'
+          ? `- 你刚已经接过话了（见下），现在细节想起来了：自然续话补一条，1-3 句，像人想起来接着说，不重复刚说过的话，不用固定说法开头。与刚说的有出入就明说改口，两条不装作没矛盾。调取到的内容里没有的，就照实说记不清，不凭印象编。${input.finalSupplement ? '这是最后一次补话，needDeep 必须为 false。' : '若补完仍涉及另一节具体细节、且确实说不准，可以再 needDeep 一次；否则 false。'}`
+          : '- 回复 1-3 句，像当面说话一样有来有往；问句或选择摆到他面前时就停在那里，把话头留给他。',
+    mode === 'full'
+      ? '- 结算稀疏：好感、印象、承诺、记忆只在交谈真正造成变化时才写；承诺只在人物真正许诺时入账。'
+      : '- 结算只在终局段落账：needDeep 为 true 时不要写好感、印象、承诺、记忆字段；needDeep 为 false 时才稀疏结算——只在交谈真正造成变化时写，承诺只在人物真正许诺时入账。',
     ...(outputLanguageDirective(languageOf(seed))
       ? ['', outputLanguageDirective(languageOf(seed))]
       : []),
     '',
     '输出 JSON Schema：',
-    JSON.stringify(CHAT_SCHEMA),
+    JSON.stringify(mode === 'full' ? CHAT_SCHEMA : CHAT_TURN_SCHEMA),
   ].join('\n');
 
   const lines = [];
   // Machine-readable header lines (also used by the llm mock adapter).
   lines.push('【当前状态】');
   lines.push(`chatCharacter: ${characterName}`);
-  lines.push(`chatKind: ${opening ? 'opening' : 'reply'}`);
+  lines.push(`chatKind: ${opening ? 'opening' : mode === 'full' ? 'reply' : mode}`);
   lines.push(`playerName: ${playerName}`);
   lines.push(`day: ${state.day}`);
   lines.push(`timeOfDay: ${state.timeOfDay}`);
@@ -386,10 +636,24 @@ export function buildChatPrompt(state, seed, input) {
     }
   }
 
-  if (seedChar?.publicArchive) {
-    lines.push('', `【${characterName} 的公开档案】`, visibleArchive(seedChar.publicArchive, c.tier));
+  if (mode === 'full') {
+    if (seedChar?.publicArchive) {
+      lines.push('', `【${characterName} 的公开档案】`, visibleArchive(seedChar.publicArchive, c.tier));
+    }
+    if (seed?.settingPublic) lines.push('', '【世界公开设定】', seed.settingPublic);
+  } else {
+    lines.push('', `【${characterName} 的精简核心】`, ...chatCoreLines(seed, characterName, c.tier));
+    if (mode === 'fast') {
+      const index = chatDeepIndex(state, seed, characterName, { present });
+      if (index.length) {
+        lines.push('', '【目录索引】（涉及其中某节的具体细节、凭核心说不准时，needDeep 并挑节调取）');
+        for (const e of index) lines.push(`- ${e.id}：${e.label}`);
+      }
+    } else {
+      const blocks = chatDeepBlocks(state, seed, characterName, input.deepSections, { present, query: input.message });
+      for (const b of blocks) lines.push('', `【调取：${b.id}】`, b.body);
+    }
   }
-  if (seed?.settingPublic) lines.push('', '【世界公开设定】', seed.settingPublic);
 
   lines.push(
     '',
@@ -407,27 +671,31 @@ export function buildChatPrompt(state, seed, input) {
   const openPromises = (state.promises ?? []).filter(
     (p) => p.status === 'open' && (p.from === characterName || p.to === characterName),
   );
-  if (openPromises.length) {
+  const ledgerRetrieved = mode === 'deep'
+    && (Array.isArray(input.deepSections) && input.deepSections.includes('承诺账本'));
+  if (openPromises.length && !ledgerRetrieved) {
     lines.push('', '【你们之间未了的承诺】');
     for (const p of openPromises) lines.push(`- ${p.from} 对 ${p.to}：${p.text}（${p.id}）`);
   }
 
   // Only memories she shares: another character's moments with him are
   // not hers to know, present or not.
-  const memories = sharedMemories.filter((m) => memoryVisibleTo(m, c.tier, state.day)).slice(-24);
-  if (memories.length) {
-    lines.push('', '【共同记忆】');
-    for (const m of memories) lines.push(`- ${m.text}`);
+  if (mode === 'full') {
+    const memories = sharedMemories.filter((m) => memoryVisibleTo(m, c.tier, state.day)).slice(-24);
+    if (memories.length) {
+      lines.push('', '【共同记忆】');
+      for (const m of memories) lines.push(`- ${m.text}`);
+    }
+    // Past days as residue, same tier gate as the main stage.
+    const rl = residueLines(state, characterName);
+    if (rl.length) lines.push('', ...rl);
   }
-  // Past days as residue, same tier gate as the main stage.
-  const rl = residueLines(state, characterName);
-  if (rl.length) lines.push('', ...rl);
 
   // Channel filtering by tier, same rule as archive and memories:
   // third-person narration is the narrator's rendering, not her
   // memory. Scripted tiers get scene and the player's own words;
   // drift gets a fragment; awakened and non-looping get it whole.
-  const recent = present ? (state.recentTurns ?? []).slice(-2) : [];
+  const recent = mode === 'full' && present ? (state.recentTurns ?? []).slice(-2) : [];
   if (recent.length) {
     lines.push('', '【最近剧情】');
     recent.forEach((t, i) => {
@@ -442,9 +710,14 @@ export function buildChatPrompt(state, seed, input) {
     });
   }
 
-  const history = rec.messages
+  let historySource = rec.messages;
+  if (mode === 'deep' && input.turnId) {
+    const idx = historySource.findIndex((m) => m.id === input.turnId);
+    if (idx >= 0) historySource = historySource.slice(0, idx);
+  }
+  const history = historySource
     .filter((m) => !c.tier || c.tier === '觉醒' || c.tier === '变质' || m.day == null || m.day === state.day)
-    .slice(-16);
+    .slice(mode === 'full' ? -16 : -8);
   if (history.length) {
     lines.push('', '【你们之前的交谈】');
     for (const m of history) {
@@ -468,12 +741,27 @@ export function buildChatPrompt(state, seed, input) {
     lines.push('', '【开场】由你先开口。');
   } else {
     lines.push('', `【${playerName} 这一句】`, String(input.message ?? ''));
+    if (mode === 'deep' && Array.isArray(input.priorSegments) && input.priorSegments.length) {
+      lines.push('', '【你刚已经说出口的】',
+        input.priorSegments.map((seg) => seg.text).join(''));
+    }
   }
   lines.push(
     '',
     `表情从这些里选最贴合每一句心情的：${CHAT_EMOTIONS.map((e) => `${e}（${EMOTION_GLOSS[e]}）`).join('、')}。`,
   );
   return { system, user: lines.join('\n') };
+}
+
+/** Fast segment prompt: lean core + index, natural first reaction. */
+export function buildChatFastPrompt(state, seed, input) {
+  return buildChatPrompt(state, seed, { ...input, kind: 'reply', mode: 'fast' });
+}
+
+/** Deep segment prompt: retrieved sections, natural supplement.
+ *  input adds { deepSections, priorSegments, turnId, finalSupplement }. */
+export function buildChatDeepPrompt(state, seed, input) {
+  return buildChatPrompt(state, seed, { ...input, kind: 'reply', mode: 'deep' });
 }
 
 const MAX_CHAT_MESSAGES = 240;
@@ -484,7 +772,10 @@ const MAX_CHAT_MESSAGES = 240;
  * character message. World time, turn, location, presence and interlock
  * state are never touched.
  * meta: { kind: 'opening'|'reply', guestText?, guestId?, replyId, at,
- *         phaseLabel, storyMark? } — storyMark is the story watermark
+ *         phaseLabel, storyMark?, settle?, pendingDeep?,
+ *         clearPendingDeep?, supplementOf?, supplementNo? } — settle
+ *         false is a needDeep segment (lines + marker only, no ledger
+ *         writes); storyMark is the story watermark
  *         this chat happens at (journey turn / reception dialogue
  *         length); re-entry compares it to decide on a fresh opening.
  */
@@ -517,6 +808,11 @@ export function applyChatSettlement(state, characterName, settlement, meta = {})
     };
   }
   const playerName = next.player?.name ?? 'Guest';
+  // Dual-system: only the final segment settles. A needDeep segment
+  // (meta.settle === false) appends its lines and the pendingDeep
+  // marker, nothing else — affinity/impression/promises/memories in
+  // its output are ignored even if the model wrote them.
+  const settle = meta.settle !== false;
   const canon = (raw) => {
     if (typeof raw !== 'string' || !raw.trim()) return null;
     const name = raw.trim();
@@ -526,31 +822,31 @@ export function applyChatSettlement(state, characterName, settlement, meta = {})
     return canonicalName(null, name, Object.keys(next.characters)) ?? name;
   };
 
-  if (Number.isFinite(settlement.affinityDelta) && settlement.affinityDelta !== 0) {
+  if (settle && Number.isFinite(settlement.affinityDelta) && settlement.affinityDelta !== 0) {
     const delta = clamp(roundInt(settlement.affinityDelta), -5, 5);
     c.affinity = roundInt(clamp((c.affinity ?? 0) + delta, -100, 100));
     applied.push('affinity');
   }
-  if (Number.isFinite(settlement.deviationDelta) && settlement.deviationDelta !== 0 && c.tier) {
+  if (settle && Number.isFinite(settlement.deviationDelta) && settlement.deviationDelta !== 0 && c.tier) {
     const delta = clamp(roundInt(settlement.deviationDelta), 0, 3);
     if (delta > 0) {
       c.deviation = roundInt(clamp((c.deviation ?? 0) + delta, 0, 100));
       applied.push('deviation');
     }
   }
-  if (typeof settlement.impression === 'string' && settlement.impression.trim()
+  if (settle && typeof settlement.impression === 'string' && settlement.impression.trim()
       && settlement.impression.trim() !== '无') {
     c.note = settlement.impression.trim();
     applied.push('impression');
   }
-  if (typeof settlement.dilemma === 'string' && settlement.dilemma.trim()) {
+  if (settle && typeof settlement.dilemma === 'string' && settlement.dilemma.trim()) {
     c.dilemma = settlement.dilemma.trim();
     applied.push('dilemma');
   }
 
   // Promise ledger: the same one the main stage settles into.
   if (!Array.isArray(next.promises)) next.promises = [];
-  for (const update of (Array.isArray(settlement.promiseUpdates)
+  for (const update of (settle && Array.isArray(settlement.promiseUpdates)
     ? settlement.promiseUpdates : []).slice(0, 2)) {
     if (!update || typeof update !== 'object') continue;
     if (update.action === 'add') {
@@ -592,7 +888,7 @@ export function applyChatSettlement(state, characterName, settlement, meta = {})
 
   // Memory: deduped against recent shared memories, throttled to one
   // chat-sourced memory per story turn.
-  if (typeof settlement.memoryNote === 'string' && settlement.memoryNote.trim()) {
+  if (settle && typeof settlement.memoryNote === 'string' && settlement.memoryNote.trim()) {
     const text = settlement.memoryNote.trim();
     if (!Array.isArray(next.memories)) next.memories = [];
     const dupe = next.memories.slice(-30).some((m) => isNearDuplicate(m.text, text));
@@ -622,10 +918,14 @@ export function applyChatSettlement(state, characterName, settlement, meta = {})
     location: next.location ?? '',
     turn: next.turn ?? 0,
   };
+  // Monotonic chat seq (see options.js): the options watermark is
+  // one integer compared against this counter at option load.
+  if (!Number.isFinite(next.chatSeq)) next.chatSeq = chatSeqOf(next);
   if (meta.kind !== 'opening' && typeof meta.guestText === 'string' && meta.guestText.trim()) {
     rec.messages.push({
       id: meta.guestId ?? `chat-guest-${at}`,
       role: 'guest', kind: 'guest', text: meta.guestText.trim(), ...stamp,
+      seq: ++next.chatSeq,
     });
   }
   const reply = {
@@ -634,9 +934,17 @@ export function applyChatSettlement(state, characterName, settlement, meta = {})
     kind: meta.kind === 'opening' ? 'opening' : 'reply',
     segments,
     ...stamp,
+    seq: ++next.chatSeq,
+    ...(meta.supplementOf ? { supplementOf: meta.supplementOf } : {}),
+    ...(Number.isFinite(meta.supplementNo) ? { supplementNo: meta.supplementNo } : {}),
   };
   rec.messages.push(reply);
   rec.messages = rec.messages.slice(-MAX_CHAT_MESSAGES);
+  if (meta.pendingDeep) {
+    rec.pendingDeep = { ...meta.pendingDeep, replyId: reply.id };
+  } else if (meta.clearPendingDeep) {
+    delete rec.pendingDeep;
+  }
   rec.lastChatAt = at;
   rec.storyMark = Number.isFinite(meta.storyMark) ? meta.storyMark : (next.turn ?? 0);
   if (meta.sessionTag) rec.sessionTag = meta.sessionTag;

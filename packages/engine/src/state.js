@@ -116,6 +116,9 @@ export function createInitialState(seed, opts = {}) {
     interlockLog: {},
     lastInterlockTurn: null,
     options: [...fallbackOptions(languageOf(seed)).slice(0, 3)],
+    // Chat seq counter + the seq the current options cover (options.js).
+    chatSeq: 0,
+    optionsChatSeq: 0,
     lastNarration: '',
   };
 }

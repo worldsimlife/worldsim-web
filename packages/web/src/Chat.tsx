@@ -229,13 +229,10 @@ export function ChatView({
   const [emotion, setEmotion] = useState<Emotion>("neutral");
   const [lines, setLines] = useState<string[]>([]);
   const [mood, setMood] = useState<"idle" | "waiting" | "speaking">("waiting");
-  // 等待时输入框占位字的省略号逐个呼吸，不另加提示元素。
+  // 她思考、逐句回复、补话在途时输入框停用，占位字持续显示
+  // 等待提示（在想/在说/还在想，随阶段变），省略号逐个呼吸，
+  // 不另加提示元素；全部播完（idle 且无补话在途）才恢复输入。
   const [waitDots, setWaitDots] = useState(3);
-  useEffect(() => {
-    if (mood !== "waiting") return;
-    const id = setInterval(() => setWaitDots((d) => (d % 3) + 1), 450);
-    return () => clearInterval(id);
-  }, [mood]);
   // 刷新无感：未发草稿随走随存，按会话键隔离，重载原样恢复。
   const draftKey = chatDraftKey(journeyId, chat.character);
   const [text, setText] = useState(() => {
@@ -255,7 +252,20 @@ export function ChatView({
     () => restoredPendingRef.current?.text ?? "",
   );
   const [error, setError] = useState("");
-  const [failed, setFailed] = useState<{ message: string; turnId: string } | null>(null);
+  const [failed, setFailed] = useState<{
+    message: string; turnId: string;
+    supplement?: { turnId: string; supplementNo: number };
+    baseSegments?: Segment[];
+  } | null>(null);
+  // 双系统补话在途：上一条整段退档、思考点保留，输入停用，
+  // 补条落地在同一气泡里逐句续播，表情不变。
+  const [supplementWaiting, setSupplementWaiting] = useState(false);
+  const supplementRunRef = useRef("");
+  useEffect(() => {
+    if (mood === "idle" && !supplementWaiting) return;
+    const id = setInterval(() => setWaitDots((d) => (d % 3) + 1), 450);
+    return () => clearInterval(id);
+  }, [mood, supplementWaiting]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [portraitUrl, setPortraitUrl] = useState<string | null>(null);
   // 基准图不再打开就自动生成：默认层上低调占位，点了才生成；
@@ -284,23 +294,90 @@ export function ChatView({
     }, REST_AFTER);
   };
 
-  async function saySegments(segments: Segment[]) {
-    currentSegmentsRef.current = segments;
+  async function saySegments(
+    segments: Segment[],
+    base: Segment[] = [],
+    keepEmotion = false,
+  ) {
+    currentSegmentsRef.current = [...base, ...segments];
     const live = begin();
-    const shown: string[] = [];
+    const shown: string[] = base.map((seg) => seg.text);
     for (const seg of segments) {
       if (!live()) return;
       shown.push(seg.text);
       setMood("speaking");
-      setEmotion((EMOTIONS as readonly string[]).includes(seg.emotion)
-        ? (seg.emotion as Emotion) : "neutral");
+      if (!keepEmotion) {
+        setEmotion((EMOTIONS as readonly string[]).includes(seg.emotion)
+          ? (seg.emotion as Emotion) : "neutral");
+      }
       setLines([...shown]);
       await sleep(readingTime(seg.text));
       if (!live()) return;
     }
     setMood("idle");
-    setLines(segments.map((s) => s.text));
+    setLines([...base, ...segments].map((s) => s.text));
     scheduleRest();
+  }
+
+  // 补话编排：快回落地后若欠补条，逐条取回续播（至多两条，
+  // 服务端封顶）。turnId+supplementNo 幂等：刷新回来重问拿到
+  // 已落地的补条，不重复生成。失败保留重试入口，不重发原话。
+  async function runSupplements(
+    pending: { turnId: string; supplementNo: number } | null | undefined,
+    base: Segment[],
+  ) {
+    if (!pending || !journeyId) return;
+    let current: { turnId: string; supplementNo: number } | null = pending;
+    let shownBase = base;
+    while (current) {
+      const asking = current;
+      const key = `${asking.turnId}:${asking.supplementNo}`;
+      if (supplementRunRef.current === key) return;
+      supplementRunRef.current = key;
+      setSupplementWaiting(true);
+      try {
+        const data = await api.chatSupplement({
+          journeyId, character: chat.character,
+          turnId: asking.turnId, supplementNo: asking.supplementNo,
+          ...localTime(),
+        });
+        const segments = (data.segments ?? []).map(
+          (seg: Segment) => ({ emotion: seg.emotion, text: seg.text }),
+        );
+        if (segments.length === 0) {
+          current = null;
+          break;
+        }
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `local-supplement-${asking.turnId}-${asking.supplementNo}`,
+            role: "character", kind: "reply",
+            text: null, segments: data.segments,
+            at: new Date().toISOString(), day: data.scene.day,
+            phase: data.scene.phase, location: data.scene.location, turn: 0,
+          } as ChatMessage,
+        ]);
+        setScene(data.scene);
+        await saySegments(segments, shownBase, true);
+        shownBase = [...shownBase, ...segments];
+        current = data.pendingDeep ?? null;
+      } catch {
+        setFailed({
+          message: "", turnId: asking.turnId,
+          supplement: asking, baseSegments: shownBase,
+        });
+        setError(chat.turnError);
+        current = null;
+        break;
+      } finally {
+        supplementRunRef.current = "";
+        setSupplementWaiting(false);
+      }
+    }
+    // 终局段结算已落账：关系页与旅程页随之更新。
+    void queryClient.invalidateQueries({ queryKey: ["journey", journeyId] });
+    void queryClient.invalidateQueries({ queryKey: ["home"], refetchType: "none" });
   }
 
   function showFull(segments: Segment[]) {
@@ -367,15 +444,23 @@ export function ChatView({
       turnId: string,
       deadline: number,
       firstMessages: ChatMessage[],
+      firstPendingDeep?: { turnId: string; supplementNo: number } | null,
     ) => {
       let messages = firstMessages;
+      let pendingDeep = firstPendingDeep ?? null;
       for (;;) {
         const reply = pendingChatReply(messages, turnId);
         if (reply) {
           clearPendingChat(ui.storagePrefix, draftKey, turnId);
           setMessages(messages);
           setPendingText("");
-          await saySegments(messageSegments(reply));
+          const segments = messageSegments(reply);
+          await saySegments(segments);
+          // 快回已落地但还欠补条（等回复时刷新回来）：接着补，
+          // 只补一次——服务端 turnId+supplementNo 幂等。
+          if (pendingDeep?.turnId === turnId) {
+            await runSupplements(pendingDeep, segments);
+          }
           return;
         }
         const remaining = deadline - Date.now();
@@ -389,6 +474,7 @@ export function ChatView({
         if (fresh) {
           noteSessionId(fresh.sessionId);
           messages = fresh.messages;
+          pendingDeep = fresh.pendingDeep ?? null;
         }
       }
       if (!cancelled) giveUpWaiting(text, turnId);
@@ -413,8 +499,12 @@ export function ChatView({
         } else if (data.portrait?.status === "pending" && journeyId) {
           setPortraitOffer(true);
         }
-        if (journeyId) {
+        // 只有真生成了开场（承诺/印象/记忆落账、旅程更新时间
+        // 变了）才点名更新旅程与门槛；什么都没写的打开不重拉
+        // 整份旅程详情，正在读的舞台不动。
+        if (journeyId && data.opening && data.opening.length > 0) {
           void queryClient.invalidateQueries({ queryKey: ["journey", journeyId] });
+          void queryClient.invalidateQueries({ queryKey: ["home"], refetchType: "none" });
         }
         // 有 pendingChat 时不重播开场：先把这笔等待了结——回复
         // 已落地就逐句呈现它，还没落地就继续等，过期给重试。
@@ -431,7 +521,21 @@ export function ChatView({
           await awaitReply(
             pending.text, pending.turnId,
             pending.sentAt + PENDING_CHAT_TIMEOUT_MS, data.messages,
+            data.pendingDeep,
           );
+          return;
+        }
+        // 欠着补条回来（补话在途关掉/刷新）：先把已说的整段摆
+        // 回来，再续播补条，不重开场、不重复补。
+        if (data.pendingDeep) {
+          const guestIdx = data.messages.findIndex(
+            (m) => m.id === data.pendingDeep!.turnId,
+          );
+          const prior = data.messages.slice(guestIdx + 1)
+            .filter((m) => m.role === "character")
+            .flatMap((m) => messageSegments(m));
+          if (prior.length > 0) showFull(prior);
+          await runSupplements(data.pendingDeep, prior);
           return;
         }
         if (data.opening && data.opening.length > 0) {
@@ -449,6 +553,7 @@ export function ChatView({
           await awaitReply(
             lastMsg.text, lastMsg.id,
             Date.now() + PENDING_CHAT_TIMEOUT_MS, data.messages,
+            data.pendingDeep,
           );
           return;
         }
@@ -505,6 +610,7 @@ export function ChatView({
   }, [lines]);
 
   const send = useMutation({
+    meta: { skipAutoInvalidate: true },
     mutationFn: (vars: { message: string; turnId: string }) =>
       api.chatTurn({
         journeyId, character: chat.character,
@@ -520,9 +626,10 @@ export function ChatView({
       noteSessionId(data.sessionId);
       // 承诺/印象/记忆已落同一账本：关系页与旅程页随之更新。
       // 接待中则落接待会话账本，登车带入，回到接待她记得。
-      if (journeyId) {
+      // 快回欠补条时结算还没落，失效推迟到补话终局（runSupplements）。
+      if (journeyId && !data.pendingDeep) {
         void queryClient.invalidateQueries({ queryKey: ["journey", journeyId] });
-        void queryClient.invalidateQueries({ queryKey: ["home"] });
+        void queryClient.invalidateQueries({ queryKey: ["home"], refetchType: "none" });
       }
       const segments = data.segments.map((s) => ({ emotion: s.emotion, text: s.text }));
       setMessages((prev) => [
@@ -541,6 +648,9 @@ export function ChatView({
         } as ChatMessage,
       ]);
       await saySegments(segments);
+      if (data.pendingDeep) {
+        await runSupplements(data.pendingDeep, segments);
+      }
     },
     onError: (_e, vars) => {
       clearPendingChat(ui.storagePrefix, draftKey, vars.turnId);
@@ -579,21 +689,32 @@ export function ChatView({
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
-    // 她还没回话时回车不送出，草稿留着，不被清空。
-    if (mood === "waiting" || send.isPending) return;
+    // 她思考、说话或补话在途时回车不送出，草稿留着，不被清空。
+    if (mood !== "idle" || send.isPending || supplementWaiting) return;
     const value = text;
     setText("");
     submit(value);
   }
 
   const expressionUrl = (e: Emotion) => packAssetUrl(packId, chat.expressions[e]);
-  const busy = mood === "waiting" || send.isPending;
+  const busy = mood === "waiting" || send.isPending || supplementWaiting;
+  // 输入停用覆盖全部三段：思考（waiting）、逐句播放（speaking）、
+  // 补话在途（supplementWaiting，含补条播放）；播完才恢复。
+  const inputLocked = busy || mood === "speaking";
+  // 等待占位沿用角色自己的等待文案（她在想…/他在想…），只随
+  // 阶段换动词：思考=在想，播放=在说，补话在途=还在想。
+  const waitingBase = (chat.inputWaitingPlaceholder ?? "").replace(/[…\.]+$/, "");
+  const stagePlaceholder = mood === "speaking"
+    ? waitingBase.replace("在想", "在说").replace("are thinking", "are speaking")
+    : supplementWaiting
+      ? waitingBase.replace("在想", "还在想").replace("are thinking", "are still thinking")
+      : waitingBase;
   // 点缀色取角色的标志色（Angela 是砖红唇），发送圆钮与用户气泡同色。
   const accent = chat.accent ?? ui.threshold.palette.line;
   const onAccent = chat.onAccent ?? "#fff8ec";
   const hasDraft = text.trim() !== "";
-  // 她说话时输入框空着，圆钮是停止；打了字就变回发送。
-  const canStop = mood === "speaking" && !hasDraft;
+  // 她说话时输入停用，圆钮是停止（草稿原样留着）；播完恢复发送。
+  const canStop = mood === "speaking";
 
   return (
     <div
@@ -637,6 +758,13 @@ export function ChatView({
                   if (p?.status === "ready" && p.dataUrl) {
                     setPortraitUrl(p.dataUrl);
                     setPortraitOffer(false);
+                    // 新基准图进了相册：本地点名标脏，打开相册时
+                    // 再取。服务端不推失效（推失效会让宿主换文档
+                    // 全刷），到达一律靠客户端本地失效。
+                    void queryClient.invalidateQueries({
+                      queryKey: ["album", journeyId],
+                      refetchType: "none",
+                    });
                   }
                 })
                 .catch(() => { /* 占位留着，可再点 */ })
@@ -759,11 +887,22 @@ export function ChatView({
                 {lines.map((line, i) => (
                   <span
                     key={i}
-                    className={mood === "speaking" && i < lines.length - 1 ? "opacity-70" : undefined}
+                    className={
+                      supplementWaiting
+                        || (mood === "speaking" && i < lines.length - 1)
+                        ? "opacity-70" : undefined
+                    }
                   >
                     {line}
                   </span>
                 ))}
+                {supplementWaiting && (
+                  <span role="status" aria-label={chat.waitingLine}>
+                    <span className="pulse-dot">·</span>
+                    <span className="pulse-dot" style={{ animationDelay: "0.2s" }}>·</span>
+                    <span className="pulse-dot" style={{ animationDelay: "0.4s" }}>·</span>
+                  </span>
+                )}
               </p>
             )}
           </div>
@@ -777,7 +916,16 @@ export function ChatView({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => submit(failed.message, failed.turnId)}
+                  onClick={() => {
+                  if (failed.supplement) {
+                    const { supplement, baseSegments } = failed;
+                    setFailed(null);
+                    setError("");
+                    void runSupplements(supplement, baseSegments ?? []);
+                  } else {
+                    submit(failed.message, failed.turnId);
+                  }
+                }}
                   className="shrink-0 rounded-full border border-white/40 px-4 py-1.5 text-[#f5ecdc] disabled:opacity-50"
                 >
                   {chat.retryLabel}
@@ -812,12 +960,13 @@ export function ChatView({
                   // 输入法选词的回车不发送。
                   if (e.key === "Enter" && e.nativeEvent.isComposing) e.preventDefault();
                 }}
-                placeholder={mood === "waiting"
-                  ? `${(chat.inputWaitingPlaceholder ?? "").replace(/[…\.]+$/, "")}${".".repeat(waitDots)}`
+                disabled={inputLocked}
+                placeholder={inputLocked
+                  ? `${stagePlaceholder}${".".repeat(waitDots)}`
                   : chat.inputPlaceholder}
                 enterKeyHint="send"
                 autoComplete="off"
-                className={`h-11 min-w-0 flex-1 rounded-full border-0! bg-transparent! pr-2 pl-4 text-base shadow-none! outline-none! focus:border-0! focus:shadow-none! focus:outline-none! focus-visible:outline-none! ${darkGlass ? "text-[#f7ecd9] placeholder:text-[#cdb693]" : "text-[#453a2e] placeholder:text-[#8a7554]"}`}
+                className={`h-11 min-w-0 flex-1 rounded-full border-0! bg-transparent! pr-2 pl-4 text-base shadow-none! outline-none! focus:border-0! focus:shadow-none! focus:outline-none! focus-visible:outline-none! disabled:cursor-default disabled:opacity-100 ${darkGlass ? "text-[#f7ecd9] placeholder:text-[#cdb693]" : "text-[#453a2e] placeholder:text-[#8a7554]"}`}
               />
               {canStop ? (
                 <button
@@ -836,11 +985,11 @@ export function ChatView({
                 <button
                   key="send"
                   type="submit"
-                  disabled={!hasDraft || busy}
+                  disabled={!hasDraft || inputLocked}
                   aria-label={chat.sendLabel}
                   className="grid h-11 w-11 shrink-0 place-items-center rounded-full transition-[background-color,color,transform] active:scale-95 disabled:cursor-default disabled:active:scale-100"
                   style={
-                    !hasDraft || busy
+                    !hasDraft || inputLocked
                       ? { background: "rgba(120,100,76,0.08)", color: "#8a7f70" }
                       : { background: accent, color: onAccent }
                   }

@@ -50,6 +50,7 @@ export interface UiStrings {
   loadingEarlier: string;
   earlierScenes: (total: number) => string;
   worldTurning: string;
+  optionsRefreshing: string;
   worldTurningEllipsis: string;
   tryAgain: string;
   freeAction: string;
@@ -245,6 +246,7 @@ const zh: UiStrings = {
   loadingEarlier: "正在翻回更早的幕次…",
   earlierScenes: (total) => `更早的幕次（已历 ${total} 幕，向上翻或点这里）`,
   worldTurning: "世界正在运转",
+  optionsRefreshing: "刚说过的话正在落进选项里…",
   worldTurningEllipsis: "世界正在运转…",
   tryAgain: "再试一次",
   freeAction: "自由行动",
@@ -432,6 +434,7 @@ const en: UiStrings = {
   loadingEarlier: "Turning back to earlier scenes…",
   earlierScenes: (total) => `Earlier scenes (${total} so far — scroll up or tap here)`,
   worldTurning: "The world is turning",
+  optionsRefreshing: "What you just said is settling into the options…",
   worldTurningEllipsis: "The world is turning…",
   tryAgain: "Try again",
   freeAction: "Free action",

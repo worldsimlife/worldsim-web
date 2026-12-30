@@ -146,6 +146,16 @@ You can also build this repo into a Muse space. Send your Muse this one line to 
 Build a Westworld space from https://github.com/worldsimlife/worldsim-web (enable the westworld world): reuse the repo's engine, interface and assets, with storage on the space database and model calls on space inference.
 ```
 
+## Design & architecture
+
+For anyone building on top of it:
+
+- **The core is platform-independent.** This repo is the single source of truth and runs standalone with `npm start` + SQLite. A Muse space is just one deployment target; storage, model calls, credentials and scheduling are the four seams adapted on the platform side, and that adapter layer stays out of the repo. Porting to another agent platform means adding one adapter, not touching the core.
+- **Worlds live in packs.** Character archives are complete settings, split into a public layer and an engine layer — what the character knows goes public, what only the author knows stays in the engine. At runtime the server reads three files and assembles them in memory: `pack.json` (author-level config), `theme.json` (theme and copy) and `seed.json` (the packed archives), so every fact has exactly one source. The engine only reads pack config; differences between worlds are expressed in config, not code.
+- **Characters act on their own.** Archives describe desires, fears and lines they won't cross — not reaction tables. Adjudication is sparse, hard constraints live in code gates, and prompt rules stay few and positive. A character's tier decides what they can know, and yesterday's memories survive only as residue fragments, each tier touching just its own layer.
+- **Chat and main story share one ledger.** Chat pauses world time, but promises, impressions and relationship changes are written to the same state, so they still count when you return to the story. In-journey replies first answer naturally from a lean core; when a line turns on a specific old matter, promise or archive detail, she retrieves her own ledgers by index and adds a supplement — like a person catching the thread, then remembering.
+- **Layout.** `packages/engine` is the narrative engine, `packages/llm` adapts model and image providers, `packages/server` is the local service and storage, `packages/web` is the interface; `packs/` holds the worlds and `tools/` the pack importer and friends.
+
 ## License
 
 MIT. The Westworld pack's characters and setting derive from the upstream WorldSim project (MIT, Copyright © 2026 WorldSim.Life).

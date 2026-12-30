@@ -17,3 +17,4 @@ node tools/space-sync/sync.js [--pack westworld] [--out tools/space-sync/out]
 - Muse 专属适配层（模型调用、数据库、素材路径、空间图标）留在空间侧，不进同步包；开源侧对应适配器在 `packages/server` + `packages/llm`。
 - 同步前先跑仓库单测：`npm test`。
 - 先小范围验证：拿一个小模块试同步，确认构建方忠实替换、不自作主张改写，再全量推进；同步后做关键场景行为对照。
+- 空间适配层服务端禁止推失效（`ctx.invalidateQueries`）：推送会让 Muse 宿主换一份文档整页全刷（2026-12-28 MuseDesk 验证，西部世界/西西里同日停掉）。mutation 到达一律靠客户端本地失效/就地合并（web 层 onSuccess 点名 invalidate 或 setQueryData，meta 带 skipAutoInvalidate）；新增 mutation 时先在客户端交代到达，再落服务端。

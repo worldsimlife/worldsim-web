@@ -1064,3 +1064,162 @@ test('language: fallback options follow the configured language', () => {
   const zhInitial = createInitialState(seed, { playerName: 'Guest' });
   assert.ok(zhInitial.options.every((o) => /[一-鿿]/.test(o)));
 });
+
+// --- dual-system journey chat (fast + supplement) ---------------------------
+
+import {
+  buildChatFastPrompt, buildChatDeepPrompt, chatDeepIndex, chatPendingDeep,
+} from '../index.js';
+
+const dualSeed = {
+  ...chatSeed,
+  characters: chatSeed.characters.map((c) => c.name === 'Angela'
+    ? {
+      ...c,
+      publicArchive: [
+        '# Angela', '',
+        '### 性格', '', '温柔克制，笑意恰到好处。', '',
+        '### 核心欲望 (Desire)', '',
+        '- **表层（日常）：** 把每一位客人妥帖送上列车',
+        '- **深层（心底的冲动）：** DEEP-DESIRE-SECRET', '',
+        '### 语气特征（对话风格）', '', '轻声、留白。', '',
+        '### 关系锚点 (Relationship Anchor)', '', '她亲手送上车的人。', '',
+        '### 生平概要', '', 'ARCHIVE-BIO-DETAIL', '',
+        '### 醒悟向往', '', 'AWAKENING-SECRET',
+      ].join('\n'),
+    }
+    : c),
+};
+
+function dualState(tier = '脚本', present = true) {
+  const s = journeyState({
+    day: 4, present: present ? ['Angela'] : ['Dolores'],
+    promises: [{ id: 'p1', from: 'Angela', to: 'Guest', text: '明早在车站等他', status: 'open', turn: 9 }],
+    memories: [
+      { turn: 9, day: 3, text: 'PAST-DAY-MEMORY', characters: ['Angela'] },
+      { turn: 10, day: 4, text: 'TODAY-MEMORY', characters: ['Angela'] },
+    ],
+    recentTurns: [{
+      turn: 10, day: 4, timeOfDay: 'noon', location: 'Sweetwater',
+      sceneTitle: '正午的对峙', playerAction: '推门', narration: 'RECENT-NARRATION',
+    }],
+  });
+  s.characters.Angela = {
+    ...s.characters.Angela, present, tier, lastSeenTurn: 9, affinity: 40,
+  };
+  return s;
+}
+
+test('chat dual: fast prompt carries lean core + index, tier gate first', () => {
+  const s = dualState('脚本');
+  const { system, user } = buildChatFastPrompt(s, dualSeed, {
+    character: 'Angela', message: '你还记得答应过什么吗', phaseLabel: '正午',
+  });
+  // Core: personality, surface desire only, tone, anchor.
+  assert.ok(user.includes('温柔克制'));
+  assert.ok(user.includes('把每一位客人妥帖送上列车'));
+  assert.ok(user.includes('轻声、留白'));
+  assert.ok(user.includes('她亲手送上车的人'));
+  // Index lists visible sections + ledgers, counts tier-visible only.
+  assert.ok(user.includes('- 生平概要'));
+  assert.ok(user.includes('共同记忆（1 条'));
+  assert.ok(user.includes('承诺账本（1 条'));
+  assert.ok(user.includes('明早在车站等他')); // open promise rides fast
+  // Nothing deep leaks into core or index for a scripted character.
+  for (const secret of ['DEEP-DESIRE-SECRET', 'AWAKENING-SECRET', 'ARCHIVE-BIO-DETAIL',
+    'PAST-DAY-MEMORY', 'TODAY-MEMORY', 'RECENT-NARRATION', 'ANGELA-ENGINE-SECRET']) {
+    assert.ok(!user.includes(secret), `fast prompt leaked ${secret}`);
+  }
+  assert.ok(system.includes('needDeep'));
+  assert.ok(system.includes('硬事实不要说死'));
+});
+
+test('chat dual: absent fast prompt feeds no current scene', () => {
+  const s = dualState('脚本', false);
+  const { user } = buildChatFastPrompt(s, dualSeed, {
+    character: 'Angela', message: '在吗', phaseLabel: '正午',
+    lastEncounter: { day: 3, phase: '清晨', location: 'Welcome Center', sceneTitle: '接待大厅' },
+  });
+  assert.ok(!user.includes('location:'));
+  assert.ok(!user.includes('正午的对峙'));
+  assert.ok(!user.includes('最近剧情'));
+  assert.ok(user.includes('上次同场'));
+  assert.ok(user.includes('远程私聊'));
+});
+
+test('chat dual: deep retrieval is tier-gated and index-validated', () => {
+  const s = dualState('脚本');
+  const { user } = buildChatDeepPrompt(s, dualSeed, {
+    character: 'Angela', message: '你还记得答应过什么吗', phaseLabel: '正午',
+    deepSections: ['共同记忆', '承诺账本', '生平概要', '醒悟向往', '不存在的节'],
+    priorSegments: [{ emotion: 'thinking', text: '「你怕我忘了？」' }],
+    turnId: 'g1',
+  });
+  assert.ok(user.includes('TODAY-MEMORY'));
+  assert.ok(!user.includes('PAST-DAY-MEMORY')); // cross-day raw stays out
+  assert.ok(user.includes('ARCHIVE-BIO-DETAIL'));
+  assert.ok(!user.includes('AWAKENING-SECRET')); // not in her index at all
+  assert.ok(user.includes('你怕我忘了')); // prior segment carried
+  const index = chatDeepIndex(s, dualSeed, 'Angela', { present: true });
+  assert.ok(!index.some((e) => e.id === '醒悟向往'));
+  // Awakened: the full layer is hers again.
+  const awake = dualState('觉醒');
+  const deep = buildChatDeepPrompt(awake, dualSeed, {
+    character: 'Angela', message: '还记得吗', phaseLabel: '正午',
+    deepSections: ['共同记忆'], turnId: 'g1',
+  });
+  assert.ok(deep.user.includes('PAST-DAY-MEMORY'));
+});
+
+test('chat dual: settlement only on the final segment, pendingDeep marker', () => {
+  const s = dualState('觉醒');
+  const fast = applyChatSettlement(s, 'Angela', {
+    segments: [{ emotion: 'thinking', text: '「你怕我忘了？」' }],
+    needDeep: true,
+    affinityDelta: 5, impression: '不该落账',
+    promiseUpdates: [{ action: 'add', from: 'Angela', to: 'Guest', text: '不该落账的承诺' }],
+    memoryNote: '不该落账的记忆',
+  }, {
+    kind: 'reply', guestText: '你还记得答应过什么吗', guestId: 'g1', replyId: 'r1',
+    at: '2026-12-28T00:00:00.000Z', phaseLabel: '正午', settle: false,
+    pendingDeep: { turnId: 'g1', deepSections: ['承诺账本'], supplementsDone: 0, guestText: '你还记得答应过什么吗' },
+  });
+  assert.equal(fast.state.characters.Angela.affinity, 40);
+  assert.equal(fast.state.promises.length, 1);
+  assert.equal(fast.state.memories.length, 2);
+  assert.equal(chatPendingDeep(fast.state, 'Angela').turnId, 'g1');
+  assert.equal(fast.state.chat.Angela.messages.length, 2);
+  const seqAfterFast = fast.state.chatSeq;
+
+  const deep = applyChatSettlement(fast.state, 'Angela', {
+    segments: [{ emotion: 'happy', text: '「明早车站，我没忘。」' }],
+    needDeep: false, affinityDelta: 2, impression: '他认真记着答应过的事。',
+  }, {
+    kind: 'reply', replyId: 'r2', at: '2026-12-28T00:00:05.000Z',
+    phaseLabel: '正午', supplementOf: 'g1', supplementNo: 1,
+    clearPendingDeep: true,
+  });
+  assert.equal(deep.state.characters.Angela.affinity, 42);
+  assert.equal(chatPendingDeep(deep.state, 'Angela'), null);
+  assert.equal(deep.state.chat.Angela.messages.length, 3);
+  assert.equal(deep.reply.supplementOf, 'g1');
+  assert.ok(deep.state.chatSeq > seqAfterFast);
+  // World time never moved.
+  assert.equal(deep.state.turn, s.turn);
+  assert.equal(deep.state.day, s.day);
+});
+
+test('chat dual: deep memory retrieval reaches early ledger entries', () => {
+  const s = dualState('觉醒');
+  s.memories = [
+    { turn: 1, day: 1, text: '接待大厅里她亲手替他穿上绅士外套', characters: ['Angela'] },
+    ...Array.from({ length: 40 }, (_, i) => ({
+      turn: 10 + i, day: 4, text: `近来第${i}件小事`, characters: ['Angela'],
+    })),
+  ];
+  const { user } = buildChatDeepPrompt(s, dualSeed, {
+    character: 'Angela', message: '接待大厅那天你亲手替我做了什么', phaseLabel: '清晨',
+    deepSections: ['共同记忆'], turnId: 'g9',
+  });
+  assert.ok(user.includes('亲手替他穿上绅士外套'));
+});

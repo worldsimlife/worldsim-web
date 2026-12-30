@@ -228,6 +228,10 @@ function normalizeSessionState(raw, legacyAngela) {
       : null,
     promises: Array.isArray(st.promises) ? st.promises : [],
     results: st.results && typeof st.results === 'object' ? st.results : {},
+    // Chat seq counter + the seq the current reception choices cover
+    // (engine options.js); dropping them would re-stale every load.
+    ...(Number.isFinite(st.chatSeq) ? { chatSeq: st.chatSeq } : {}),
+    ...(Number.isFinite(st.choicesChatSeq) ? { choicesChatSeq: st.choicesChatSeq } : {}),
   };
 }
 
@@ -365,6 +369,7 @@ export function createUiActions(deps) {
     }));
     state.promises = structuredClone(sessionState.promises ?? []);
     state.chat = sessionState.chat ? { [character]: structuredClone(sessionState.chat) } : {};
+    if (Number.isFinite(sessionState.chatSeq)) state.chatSeq = sessionState.chatSeq;
     return state;
   }
 
@@ -378,6 +383,7 @@ export function createUiActions(deps) {
     sessionState.angela.memories = (state.memories ?? []).map((m) => m.text);
     sessionState.promises = state.promises ?? [];
     sessionState.chat = state.chat?.[character] ?? null;
+    if (Number.isFinite(state.chatSeq)) sessionState.chatSeq = state.chatSeq;
   }
 
   // Reception opening watermark: how far the reception dialogue has
@@ -398,6 +404,17 @@ export function createUiActions(deps) {
   // When she was last in the scene with him: the meeting an absent
   // character's chat may speak from (the engine layers what she knows
   // by presence; this only names that last time together).
+  // Dual-system supplement marker as the client sees it: which turn is
+  // awaiting a supplement and which supplement number comes next.
+  function pendingDeepView(state, character) {
+    const pending = engine.chatPendingDeep?.(state, character);
+    if (!pending) return null;
+    return {
+      turnId: pending.turnId,
+      supplementNo: (pending.supplementsDone ?? 0) + 1,
+    };
+  }
+
   function lastEncounter(journeyId, state, character) {
     const c = state.characters?.[character];
     if (!c || c.present || !(c.lastSeenTurn > 0)) return null;
@@ -577,6 +594,9 @@ export function createUiActions(deps) {
         return turnRows.map((t) => turnView(t, ctx.get(t.turn_no)));
       })(),
       imageAvailable: !!generateImage,
+      // Chat past the options watermark: the client asks
+      // refreshOptions when the options are presented.
+      optionsStale: engine.optionsStale ? engine.optionsStale(state) : false,
       page: { total },
       state: {
         relationships,
@@ -1383,6 +1403,11 @@ function nowText(now, timezone, language) {
         sessionState.angela.memories.push(upd.memoryNote.trim());
       }
       const sessionId = session?.id ?? randomUUID();
+      // These choices were written with the reception chat echoed in;
+      // only chat after this seq makes them stale at presentation.
+      sessionState.choicesChatSeq = engine.chatSeqOf
+        ? engine.chatSeqOf(receptionChatState(sessionState, draft, receptionName))
+        : sessionState.choicesChatSeq;
       const result = {
         reply: out.reply,
         choices: (Array.isArray(out.choices) ? out.choices : []).slice(0, 4),
@@ -1446,6 +1471,7 @@ function nowText(now, timezone, language) {
       let angela = null;
       let receptionChat = null;
       let receptionPromises = [];
+      let receptionChatSeq = null;
       if (args.receptionSessionId) {
         const session = receptionSessionRow(args.receptionSessionId);
         if (session?.state_json) {
@@ -1453,6 +1479,7 @@ function nowText(now, timezone, language) {
           angela = sessionState.angela;
           receptionChat = sessionState.chat;
           receptionPromises = sessionState.promises;
+          receptionChatSeq = sessionState.chatSeq ?? null;
         }
       }
       if (!angela && (args.angelaAffinity != null || args.receptionMemories?.length)) {
@@ -1477,6 +1504,12 @@ function nowText(now, timezone, language) {
       }
       if (receptionName && receptionChat?.messages?.length) {
         state.chat = { [receptionName]: structuredClone(receptionChat) };
+      }
+      // The chat seq counter boards too: reception messages carry
+      // seqs from it, and a counter reset below them would leave
+      // the options watermark permanently behind (stale forever).
+      if (Number.isFinite(receptionChatSeq)) {
+        state.chatSeq = Math.max(state.chatSeq ?? 0, receptionChatSeq);
       }
       if (receptionPromises.length) {
         // Promises made before the guest gave a name address 'Guest';
@@ -1706,6 +1739,7 @@ function nowText(now, timezone, language) {
             messages: rec.messages, opening: null,
             portrait: portraitState(null, character),
             identity: (seed()?.characters ?? []).find((c) => c.name === character)?.identity ?? '',
+            pendingDeep: null,
           };
         }
         const messages = engine.buildChatPrompt(state, seed(), {
@@ -1732,6 +1766,7 @@ function nowText(now, timezone, language) {
           opening: result.reply.segments,
           portrait: portraitState(null, character),
             identity: (seed()?.characters ?? []).find((c) => c.name === character)?.identity ?? '',
+          pendingDeep: null,
         };
       }
       const row = journeyRow(args.journeyId);
@@ -1757,9 +1792,13 @@ function nowText(now, timezone, language) {
         opening: opening ? opening.reply.segments : null,
         portrait: portraitState(args.journeyId, character),
         identity: (seed()?.characters ?? []).find((c) => c.name === character)?.identity ?? '',
+        pendingDeep: pendingDeepView(opening ? opening.state : state, character),
       });
       const now = new Date();
       const storyMark = state.turn ?? 0;
+      // A supplement is still owed: no fresh opening on top of it —
+      // the client finishes the pending turn first, exactly once.
+      if (engine.chatPendingDeep?.(state, character)) return view(null);
       if (!engine.chatOpeningDue(state, character,
         { ...scene, storyMark }, now.getTime())) {
         return view(null);
@@ -1816,7 +1855,7 @@ function nowText(now, timezone, language) {
               const reply = rec.messages.slice(idx + 1)
                 .find((m) => m.role === 'character');
               if (reply) {
-                return { character, segments: reply.segments, scene, sessionId };
+                return { character, segments: reply.segments, scene, sessionId, pendingDeep: null };
               }
             }
           }
@@ -1849,7 +1888,7 @@ function nowText(now, timezone, language) {
           }
           persistReceptionChat(sessionState, result.state, character);
           saveReceptionSession(sessionId, sessionState, !!session);
-          return { character, segments: result.reply.segments, scene, sessionId };
+          return { character, segments: result.reply.segments, scene, sessionId, pendingDeep: null };
         };
         if (!args.turnId) return runReception();
         const key = `chat:reception:${args.reception.sessionId ?? 'new'}:${args.turnId}`;
@@ -1881,6 +1920,7 @@ function nowText(now, timezone, language) {
             if (reply) {
               return {
                 character, segments: reply.segments, sessionId: null,
+                pendingDeep: pendingDeepView(state, character),
                 scene: {
                   day: state.day ?? 1, phase: phaseLabel(state.timeOfDay),
                   location: state.location ?? '', sceneTitle: state.sceneTitle ?? '',
@@ -1889,6 +1929,11 @@ function nowText(now, timezone, language) {
             }
           }
         }
+        // One turn at a time: a supplement still owed for an earlier
+        // line finishes before a new line starts, so segments never
+        // land out of order.
+        const owed = engine.chatPendingDeep?.(state, character);
+        if (owed && owed.turnId !== args.turnId) throw fail('chatUndelivered');
         const scene = {
           day: state.day ?? 1,
           phase: phaseLabel(state.timeOfDay),
@@ -1896,30 +1941,50 @@ function nowText(now, timezone, language) {
           sceneTitle: state.sceneTitle ?? '',
         };
         const now = new Date();
-        const messages = engine.buildChatPrompt(state, seed(), {
-          character, kind: 'reply', message, phaseLabel: scene.phase,
+        // Dual-system fast segment: lean core + index, natural first
+        // reaction. needDeep owes a supplement (chatSupplement) and
+        // settles nothing yet; otherwise this segment is final and
+        // settles into the shared ledgers as before.
+        const messages = engine.buildChatFastPrompt(state, seed(), {
+          character, message, phaseLabel: scene.phase,
           gapText: gapText(rec.lastChatAt, now, args.timezone, language()),
           nowText: nowText(now, args.timezone, language()),
           lastEncounter: lastEncounter(args.journeyId, state, character),
         });
         let out;
         try {
-          out = await complete(messages, engine.CHAT_SCHEMA);
+          out = await complete(messages, engine.CHAT_TURN_SCHEMA);
         } catch (err) {
           throw Object.assign(new Error(userFacingError(err, language())), { userFacing: true });
         }
+        const turnId = args.turnId ?? randomUUID();
+        const needDeep = out?.needDeep === true;
         const result = engine.applyChatSettlement(state, character, out, {
           kind: 'reply', guestText: message,
-          guestId: args.turnId ?? randomUUID(), replyId: randomUUID(),
+          guestId: turnId, replyId: randomUUID(),
           at: now.toISOString(), phaseLabel: scene.phase,
           storyMark: state.turn ?? 0,
+          settle: !needDeep,
+          ...(needDeep
+            ? {
+              pendingDeep: {
+                turnId,
+                deepSections: Array.isArray(out.deepSections) ? out.deepSections : [],
+                supplementsDone: 0,
+                guestText: message,
+              },
+            }
+            : { clearPendingDeep: true }),
         });
         if (!result.reply) {
           throw fail('chatUndelivered');
         }
         db.prepare('UPDATE journeys SET state_json = ?, updated_at = ? WHERE id = ?')
           .run(JSON.stringify(result.state), now.toISOString(), args.journeyId);
-        return { character, segments: result.reply.segments, scene, sessionId: null };
+        return {
+          character, segments: result.reply.segments, scene, sessionId: null,
+          pendingDeep: pendingDeepView(result.state, character),
+        };
       };
       if (!args.turnId) return run();
       const key = `chat:${args.journeyId}:${args.turnId}`;
@@ -1931,6 +1996,247 @@ function nowText(now, timezone, language) {
         }
       });
       inFlightAdvances.set(key, { action: message, promise });
+      return promise;
+    },
+
+    // Dual-system supplement: retrieves the indexed sections the fast
+    // segment picked and continues naturally. Idempotent by
+    // turnId+supplementNo — a refresh mid-supplement re-asks and gets
+    // the landed supplement, never a second one. Settlement lands
+    // only on the final segment; the cap is MAX_CHAT_SUPPLEMENTS.
+    async chatSupplement(args) {
+      const character = String(args.character ?? '').trim();
+      const turnId = String(args.turnId ?? '');
+      const supplementNo = Number(args.supplementNo) || 1;
+      if (engine.isChatExcluded?.(seed(), character)) {
+        throw fail('cannotChat');
+      }
+      const run = async () => {
+        const row = journeyRow(args.journeyId);
+        if (!row) throw fail('journeyNotFound');
+        const state = JSON.parse(row.state_json);
+        if (!engine.chatEligible?.(seed(), state, character)) {
+          throw fail('cannotChat');
+        }
+        const scene = {
+          day: state.day ?? 1,
+          phase: phaseLabel(state.timeOfDay),
+          location: state.location ?? '',
+          sceneTitle: state.sceneTitle ?? '',
+        };
+        const rec = engine.chatRecord(state, character);
+        const landed = rec.messages.find(
+          (m) => m.supplementOf === turnId && m.supplementNo === supplementNo,
+        );
+        if (landed) {
+          return {
+            character, segments: landed.segments, scene, sessionId: null,
+            pendingDeep: pendingDeepView(state, character),
+          };
+        }
+        const pending = engine.chatPendingDeep?.(state, character);
+        if (!pending || pending.turnId !== turnId
+            || (pending.supplementsDone ?? 0) + 1 !== supplementNo) {
+          return {
+            character, segments: [], scene, sessionId: null,
+            pendingDeep: pendingDeepView(state, character),
+          };
+        }
+        const guestIdx = rec.messages.findIndex((m) => m.id === turnId);
+        const priorSegments = rec.messages.slice(guestIdx + 1)
+          .filter((m) => m.role === 'character')
+          .flatMap((m) => m.segments ?? []);
+        const now = new Date();
+        const finalSupplement = supplementNo >= (engine.MAX_CHAT_SUPPLEMENTS ?? 2);
+        const messages = engine.buildChatDeepPrompt(state, seed(), {
+          character, message: pending.guestText ?? '', phaseLabel: scene.phase,
+          gapText: gapText(rec.lastChatAt, now, args.timezone, language()),
+          nowText: nowText(now, args.timezone, language()),
+          lastEncounter: lastEncounter(args.journeyId, state, character),
+          deepSections: pending.deepSections ?? [],
+          priorSegments, turnId, finalSupplement,
+        });
+        let out;
+        try {
+          out = await complete(messages, engine.CHAT_TURN_SCHEMA);
+        } catch (err) {
+          throw Object.assign(new Error(userFacingError(err, language())), { userFacing: true });
+        }
+        const needDeep = out?.needDeep === true && !finalSupplement;
+        const result = engine.applyChatSettlement(state, character, out, {
+          kind: 'reply', replyId: randomUUID(),
+          at: now.toISOString(), phaseLabel: scene.phase,
+          storyMark: state.turn ?? 0,
+          settle: !needDeep,
+          supplementOf: turnId, supplementNo,
+          ...(needDeep
+            ? {
+              pendingDeep: {
+                turnId,
+                deepSections: Array.isArray(out.deepSections) && out.deepSections.length
+                  ? out.deepSections : (pending.deepSections ?? []),
+                supplementsDone: supplementNo,
+                guestText: pending.guestText ?? '',
+              },
+            }
+            : { clearPendingDeep: true }),
+        });
+        if (!result.reply) {
+          throw fail('chatUndelivered');
+        }
+        db.prepare('UPDATE journeys SET state_json = ?, updated_at = ? WHERE id = ?')
+          .run(JSON.stringify(result.state), now.toISOString(), args.journeyId);
+        return {
+          character, segments: result.reply.segments, scene, sessionId: null,
+          pendingDeep: pendingDeepView(result.state, character),
+        };
+      };
+      const key = `chatSupplement:${args.journeyId}:${turnId}:${supplementNo}`;
+      const inFlight = inFlightAdvances.get(key);
+      if (inFlight) return inFlight.promise;
+      const promise = run().finally(() => {
+        if (inFlightAdvances.get(key)?.promise === promise) {
+          inFlightAdvances.delete(key);
+        }
+      });
+      inFlightAdvances.set(key, { action: 'chatSupplement', promise });
+      return promise;
+    },
+
+    // Options are judged where they are presented: the client asks
+    // on entering the stage / reception and on closing chat, from
+    // whichever door. The watermark check is one integer comparison;
+    // no fresh chat means no model call. Regeneration writes options
+    // only — time, scene and ledgers do not move — and failure keeps
+    // the old options silently.
+    async refreshOptions(args) {
+      if (!engine.freshChatSince || !engine.buildOptionsPrompt) {
+        return { refreshed: false, choices: [] };
+      }
+      if (args.reception) {
+        const character = receptionCfg().character ?? 'Angela';
+        const session = receptionSessionRow(args.reception.sessionId);
+        const current = (Array.isArray(args.reception.choices) ? args.reception.choices : [])
+          .filter((c) => typeof c === 'string');
+        if (!session) return { refreshed: false, choices: current };
+        const sessionState = normalizeSessionState(
+          session.state_json ? JSON.parse(session.state_json) : null,
+          args.reception.legacyAngela,
+        );
+        const draft = draftOf(args.reception.draft);
+        const state = receptionChatState(sessionState, draft, character);
+        const mark = Number.isFinite(sessionState.choicesChatSeq)
+          ? sessionState.choicesChatSeq : null;
+        const fresh = engine.freshChatSince(state, mark);
+        if (!fresh.length) return { refreshed: false, choices: current };
+        const coveredSeq = engine.chatSeqOf(state);
+        const key = `options:reception:${session.id}`;
+        let promise = inFlightAdvances.get(key)?.promise;
+        if (!promise) {
+          promise = (async () => {
+            let out;
+            try {
+              out = await complete(engine.buildOptionsPrompt(state, seed(), {
+                fresh,
+                currentOptions: current,
+                reception: {
+                  draft,
+                  history: Array.isArray(args.reception.history) ? args.reception.history : [],
+                  impression: args.reception.impression ?? '',
+                },
+              }), engine.OPTIONS_SCHEMA);
+            } catch { return { refreshed: false, choices: current }; }
+            const choices = engine.normalizeOptions(out?.options, seed());
+            if (!choices.length) return { refreshed: false, choices: current };
+            // Re-read: a reception turn or newer refresh may have
+            // landed while generating; never overwrite fresher state.
+            const rowNow = receptionSessionRow(session.id);
+            const stateNow = normalizeSessionState(
+              rowNow?.state_json ? JSON.parse(rowNow.state_json) : null);
+            if (Number.isFinite(stateNow.choicesChatSeq)
+                && stateNow.choicesChatSeq >= coveredSeq) {
+              return { refreshed: false, choices: current };
+            }
+            stateNow.choicesChatSeq = coveredSeq;
+            saveReceptionSession(session.id, stateNow, true);
+            return { refreshed: true, choices };
+          })().finally(() => {
+            if (inFlightAdvances.get(key)?.promise === promise) {
+              inFlightAdvances.delete(key);
+            }
+          });
+          inFlightAdvances.set(key, { action: 'options', promise });
+        }
+        return promise;
+      }
+      const row = journeyRow(args.journeyId);
+      if (!row) throw fail('journeyNotFound');
+      const state = JSON.parse(row.state_json);
+      const current = (state.options ?? []).filter((c) => typeof c === 'string');
+      const fresh = engine.freshChatSince(state);
+      if (!fresh.length) {
+        return { refreshed: false, choices: current, turnNo: state.turn ?? 0 };
+      }
+      const coveredSeq = engine.chatSeqOf(state);
+      const turnNo = state.turn ?? 0;
+      const key = `options:${args.journeyId}`;
+      let promise = inFlightAdvances.get(key)?.promise;
+      if (!promise) {
+        promise = (async () => {
+          const latest = db.prepare(
+            'SELECT narration FROM turns WHERE journey_id = ? AND turn_no = ?',
+          ).get(args.journeyId, turnNo);
+          let out;
+          try {
+            out = await complete(engine.buildOptionsPrompt(state, seed(), {
+              fresh,
+              currentOptions: current,
+              narration: latest?.narration ?? state.lastNarration ?? '',
+            }), engine.OPTIONS_SCHEMA);
+          } catch {
+            return { refreshed: false, choices: current, turnNo };
+          }
+          const choices = engine.normalizeOptions(out?.options, seed());
+          if (!choices.length) return { refreshed: false, choices: current, turnNo };
+          // The player may have acted (new scene, new options) or
+          // chatted more while generating: only land on the same
+          // turn, and cover only the chat that was fed — newer chat
+          // stays fresh for the next presentation.
+          const rowNow = journeyRow(args.journeyId);
+          if (!rowNow) return { refreshed: false, choices: current, turnNo };
+          const stateNow = JSON.parse(rowNow.state_json);
+          if ((stateNow.turn ?? 0) !== turnNo
+              || (Number.isFinite(stateNow.optionsChatSeq)
+                && stateNow.optionsChatSeq >= coveredSeq)) {
+            return {
+              refreshed: false,
+              choices: (stateNow.options ?? []).filter((c) => typeof c === 'string'),
+              turnNo: stateNow.turn ?? 0,
+            };
+          }
+          stateNow.options = choices;
+          stateNow.optionsChatSeq = coveredSeq;
+          db.exec('BEGIN');
+          try {
+            db.prepare('UPDATE journeys SET state_json = ?, updated_at = ? WHERE id = ?')
+              .run(JSON.stringify(stateNow), now(), args.journeyId);
+            db.prepare(
+              'UPDATE turns SET options_json = ? WHERE journey_id = ? AND turn_no = ?',
+            ).run(JSON.stringify(choices), args.journeyId, turnNo);
+            db.exec('COMMIT');
+          } catch (err) {
+            db.exec('ROLLBACK');
+            throw err;
+          }
+          return { refreshed: true, choices, turnNo };
+        })().catch(() => ({ refreshed: false, choices: current, turnNo }))
+          .finally(() => {
+            if (inFlightAdvances.get(key)?.promise === promise) {
+              inFlightAdvances.delete(key);
+            }
+          });
+        inFlightAdvances.set(key, { action: 'options', promise });
+      }
       return promise;
     },
 

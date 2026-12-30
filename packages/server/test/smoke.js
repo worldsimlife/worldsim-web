@@ -310,6 +310,43 @@ async function main() {
     check('ui chat history travels with save/load fork',
       forkedChat.json.result.messages.length === 3
         && forkedChat.json.result.opening === null, forkedChat.text);
+    // Dual-system: asking after an old promise fast-replies first and
+    // owes a supplement; the supplement lands once, idempotently.
+    const deepTurn = await act('chatTurn', {
+      journeyId: uiJourneyId, character: 'Angela',
+      message: '你还记得答应过我什么吗', turnId: 'ui-chat-deep-1',
+    });
+    check('ui chatTurn fast segment owes a supplement on old-promise ask',
+      deepTurn.status === 200
+        && deepTurn.json.result.pendingDeep?.turnId === 'ui-chat-deep-1'
+        && deepTurn.json.result.pendingDeep?.supplementNo === 1, deepTurn.text);
+    const deepOpen = await act('openChat', { journeyId: uiJourneyId, character: 'Angela' });
+    check('ui openChat surfaces pendingDeep without a fresh opening',
+      deepOpen.json.result.opening === null
+        && deepOpen.json.result.pendingDeep?.turnId === 'ui-chat-deep-1', deepOpen.text);
+    const supplement = await act('chatSupplement', {
+      journeyId: uiJourneyId, character: 'Angela',
+      turnId: 'ui-chat-deep-1', supplementNo: 1,
+    });
+    check('ui chatSupplement continues with the recalled promise',
+      supplement.status === 200 && supplement.json.result.segments.length >= 1
+        && supplement.json.result.pendingDeep === null
+        && JSON.stringify(supplement.json.result.segments).includes('明早陪你去车站'),
+      supplement.text);
+    const supplementReplay = await act('chatSupplement', {
+      journeyId: uiJourneyId, character: 'Angela',
+      turnId: 'ui-chat-deep-1', supplementNo: 1,
+    });
+    check('ui chatSupplement idempotent by turnId+supplementNo',
+      JSON.stringify(supplementReplay.json.result.segments)
+        === JSON.stringify(supplement.json.result.segments));
+    const casualTurn = await act('chatTurn', {
+      journeyId: uiJourneyId, character: 'Angela',
+      message: '今天风有点凉', turnId: 'ui-chat-casual-1',
+    });
+    check('ui casual chatTurn settles in the fast segment, no supplement',
+      casualTurn.status === 200 && casualTurn.json.result.pendingDeep === null,
+      casualTurn.text);
     // Universal chat: preset presentation no longer gates entry —
     // having met does. Dolores ships expressions but is unmet here.
     const doloresOpen = await act('openChat', {

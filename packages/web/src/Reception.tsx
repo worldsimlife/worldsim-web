@@ -92,7 +92,6 @@ function openingSession(rc: ReceptionUi): Session {
 }
 
 function loadSession(ui: PackUi): Session {
-  const s = stringsFor(ui.language);
   const rc = ui.reception;
   const OPENING = openingSession(rc);
   try {
@@ -339,6 +338,7 @@ export function ReceptionView({
 
   type TurnVars = PendingTurn & { history: Message[] };
   const turn = useMutation({
+    meta: { skipAutoInvalidate: true },
     mutationFn: (vars: TurnVars) =>
       api.receptionTurn({
         message: vars.message,
@@ -389,6 +389,57 @@ export function ReceptionView({
     },
   });
 
+  // 选项在呈现时判断水位：进接待页、关聊聊回来时问服务端，
+  // 有新聊天才重写选项（整数比较，无新聊天不生成）；生成期间
+  // 选项区等待，自由输入照常可用；失败静默留旧选项。
+  const optionsAskRef = useRef<string | null>(null);
+  const [optionsWaiting, setOptionsWaiting] = useState(false);
+  const refreshOptions = useMutation({
+    meta: { skipAutoInvalidate: true },
+    mutationFn: (vars: { sessionId: string; choices: string[] }) =>
+      api.refreshOptions({
+        reception: {
+          sessionId: vars.sessionId,
+          choices: vars.choices,
+          draft,
+          history: messages.slice(-12).map((m) => ({
+            role: m.role,
+            text: m.text.slice(0, 1500),
+          })),
+          impression: session.impression,
+        },
+      }),
+    onSuccess: (data, vars) => {
+      if (!data.refreshed) return;
+      setSession((prev) =>
+        prev.sessionId === vars.sessionId && !prev.pendingTurn
+          ? { ...prev, choices: data.choices }
+          : prev,
+      );
+    },
+  });
+  useEffect(() => {
+    if (!refreshOptions.isPending) {
+      setOptionsWaiting(false);
+      return;
+    }
+    const timer = setTimeout(() => setOptionsWaiting(true), 400);
+    return () => clearTimeout(timer);
+  }, [refreshOptions.isPending]);
+  const prevChatOpenRef = useRef(false);
+  const chatCloseCountRef = useRef(0);
+  useEffect(() => {
+    const prev = prevChatOpenRef.current;
+    prevChatOpenRef.current = chatOpen;
+    if (prev && !chatOpen) chatCloseCountRef.current += 1;
+    if (chatOpen || !session.sessionId || session.pendingTurn) return;
+    const key = `${session.sessionId}:${messages.length}:${chatCloseCountRef.current}`;
+    if (optionsAskRef.current === key) return;
+    optionsAskRef.current = key;
+    refreshOptions.mutate({ sessionId: session.sessionId, choices });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatOpen, session.sessionId, session.pendingTurn, messages.length]);
+
   const waiting = turn.isPending || Boolean(session.pendingTurn);
 
   /** 恢复/重试时，历史是这句话之前的那段对话。 */
@@ -409,6 +460,7 @@ export function ReceptionView({
   }, []);
 
   const board = useMutation({
+    meta: { skipAutoInvalidate: true },
     mutationFn: () =>
       api.startJourney({
         guestName: draft.guestName,
@@ -433,8 +485,9 @@ export function ReceptionView({
         /* ignore */
       }
       saveUiState(ui.storagePrefix, { receptionDraft: "", receptionChatOpen: false });
+      void queryClient.invalidateQueries({ queryKey: ["journey", detail.journey.id], refetchType: "none" });
       queryClient.setQueryData(["journey", detail.journey.id], detail);
-      void queryClient.invalidateQueries({ queryKey: ["home"] });
+      void queryClient.invalidateQueries({ queryKey: ["home"], refetchType: "none" });
       onDone(detail.journey.id);
     },
     onError: (e) =>
@@ -621,8 +674,14 @@ export function ReceptionView({
           </div>
         )}
 
-        {/* 你可以这样回应——也可以停留、拒绝、走第三条路 */}
-        {!waiting && choices.length > 0 && (
+        {/* 你可以这样回应——也可以停留、拒绝、走第三条路。
+            聊天后选项重写期间这里等待，自由输入不受影响。 */}
+        {!waiting && optionsWaiting && (
+          <p role="status" className="mx-auto mt-8 max-w-2xl font-serif text-base text-[var(--rc-dim)]">
+            <span className="pulse-dot">{s.optionsRefreshing}</span>
+          </p>
+        )}
+        {!waiting && !optionsWaiting && choices.length > 0 && (
           <div className="mx-auto mt-8 grid max-w-2xl gap-2.5 sm:grid-cols-2">
             {choices.map((choice) => (
               <button
