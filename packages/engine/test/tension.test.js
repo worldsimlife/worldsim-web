@@ -145,6 +145,7 @@ test('chat settles the same ledger and never advances world time', () => {
   const cp = buildChatPrompt(state, seed, { character: 'Deedlit', kind: 'reply', message: '在吗' });
   assert.match(cp.user, /你渴望 36/);
   assert.match(cp.system, /三条比较线/);
+  assert.match(cp.system, /自我调节也缓冲压力：调节高时压力显形慢、防御磨得慢，调节低时同样的压力直接变成应激、防御掉得快/);
 });
 
 test('prompt injection: present numbers only on the main stage', () => {
