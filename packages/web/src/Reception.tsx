@@ -13,13 +13,13 @@ const FIELDS = actionFields<typeof Actions>();
 
 type TurnResult = ApiResponse<typeof api, "receptionTurn">;
 type Draft = TurnResult["draft"];
-type Message = { role: "angela" | "guest"; text: string };
+type Message = { role: "receptionist" | "guest"; text: string };
 
 type ReceptionUi = PackUi["reception"];
 
-/** 旧版 localStorage 会话里客户端持有的安吉拉引擎状态；只在首次
+/** 旧版 localStorage 会话里客户端持有的接待者引擎状态；只在首次
  *  receptionTurn 时一次性迁入服务端会话，之后从本地删除。 */
-interface LegacyAngela {
+interface LegacyReception {
   affinity: number;
   deviation: number;
   tier: "脚本" | "漂移" | "觉醒" | "变质";
@@ -41,9 +41,9 @@ interface FailedTurn extends PendingTurn {
 interface Session {
   messages: Message[];
   draft: Draft;
-  /** 服务端接待会话 id；安吉拉的好感/偏离/档位/记忆与场景状态只存服务端。 */
+  /** 服务端接待会话 id；接待者的好感/记忆与场景状态只存服务端。 */
   sessionId?: string;
-  legacyAngela?: LegacyAngela;
+  legacyReception?: LegacyReception;
   choices: string[];
   ready: boolean;
   impression: string;
@@ -68,13 +68,15 @@ function friendlyError(e: unknown, fallback: string): string {
 }
 
 /* 接待是剧情的第一场戏，不是流程：开场白与首轮选项由 pack 配置给出，
-   然后停下来等游客回应。 */
-function openingSession(rc: ReceptionUi): Session {
+   然后停下来等玩家回应。 */
+function openingSession(rc: ReceptionUi, hatRitual = false): Session {
   return {
-    messages: [{ role: "angela", text: rc.opening }],
+    messages: [{ role: "receptionist", text: rc.opening }],
     draft: {
       guestName: "",
-      hat: null,
+      // The hat field exists only when the pack declares the ritual
+      // (theme hatLabels is the client-side declaration).
+      ...(hatRitual ? { hat: null } : {}),
       identity: null,
       outfit: "",
       gear: [],
@@ -93,20 +95,24 @@ function openingSession(rc: ReceptionUi): Session {
 
 function loadSession(ui: PackUi): Session {
   const rc = ui.reception;
-  const OPENING = openingSession(rc);
+  const OPENING = openingSession(rc, !!ui.hatLabels);
   try {
     const raw = localStorage.getItem(storageKey(ui.storagePrefix)) ?? localStorage.getItem(legacyStorageKey(ui.storagePrefix));
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<Session> & {
-        angela?: LegacyAngela;
+        // Pre-rename stored sessions: ledger under angela/legacyAngela,
+        // dialogue roles 'angela'. Reads accept them, writes are new.
+        angela?: LegacyReception;
+        legacyAngela?: LegacyReception;
         stage?: string;
+        messages?: { role: string; text: string }[];
         draft?: Partial<Draft> & { desire?: string };
       };
       if (Array.isArray(parsed.messages) && parsed.messages.length > 0 && parsed.draft) {
-        const { angela, stage: _stage, ...rest } = parsed;
+        const { angela, legacyAngela, stage: _stage, ...rest } = parsed;
         const draft: Draft = {
           guestName: parsed.draft.guestName ?? "",
-          hat: parsed.draft.hat ?? null,
+          ...(ui.hatLabels ? { hat: parsed.draft.hat ?? null } : {}),
           identity: parsed.draft.identity ?? null,
           outfit: parsed.draft.outfit ?? "",
           gear: parsed.draft.gear ?? [],
@@ -125,7 +131,11 @@ function loadSession(ui: PackUi): Session {
             Array.isArray(rest.choices) && rest.choices.length > 0
               ? rest.choices
               : rc.fallbackChoices,
-          legacyAngela: rest.legacyAngela ?? angela,
+          messages: (rest.messages ?? []).map((m) => ({
+            role: m.role === "guest" ? "guest" as const : "receptionist" as const,
+            text: m.text,
+          })),
+          legacyReception: rest.legacyReception ?? legacyAngela ?? angela,
         };
       }
     }
@@ -147,7 +157,7 @@ const MessageView = memo(function MessageView({
   index: number;
   speakerName: string;
 }) {
-  if (message.role === "angela") {
+  if (message.role === "receptionist") {
     return (
       <div className={`scroll-mt-6 ${latest ? "fade-up" : ""}`} data-message-index={index}>
         <p className="text-[11px] font-bold tracking-[0.35em] text-[var(--rc-accent)]">{speakerName}</p>
@@ -168,7 +178,7 @@ const MessageView = memo(function MessageView({
   );
 });
 
-/* 纯白的 Welcome Center 与甜水镇的黄昏是两个世界：
+/* 接待场景与旅程场景是两个世界：
    接待页整体换成明亮的米白基调，她的形象与空间都按档案走。 */
 export function ReceptionView({
   ui,
@@ -261,7 +271,7 @@ export function ReceptionView({
     }
     prevMessageCountRef.current = messages.length;
     const last = messages[messages.length - 1];
-    if (messages.length > prevCount && last?.role === "angela") {
+    if (messages.length > prevCount && last?.role === "receptionist") {
       // 回复到达：上一条是自己的话就以它为锚，语境与回复开头
       // 同屏；没有就锚回复本身。
       const anchorIndex =
@@ -350,7 +360,7 @@ export function ReceptionView({
         turnId: vars.turnId,
         draft,
         sessionId: session.sessionId,
-        legacyAngela: session.sessionId ? undefined : session.legacyAngela,
+        legacyReception: session.sessionId ? undefined : session.legacyReception,
       }),
     onSuccess: (data, vars) => {
       setError("");
@@ -360,10 +370,10 @@ export function ReceptionView({
           ? s
           : {
               ...s,
-              messages: [...s.messages, { role: "angela", text: data.reply }],
+              messages: [...s.messages, { role: "receptionist", text: data.reply }],
               draft: data.draft,
               sessionId: data.sessionId,
-              legacyAngela: undefined,
+              legacyReception: undefined,
               choices: data.choices,
               ready: data.readyToBoard,
               impression: data.impression,
@@ -466,18 +476,22 @@ export function ReceptionView({
     mutationFn: () =>
       api.startJourney({
         guestName: draft.guestName,
-        hat: draft.hat ?? "white",
+        hat: ui.hatLabels ? (draft.hat ?? "white") : undefined,
         identity: draft.identity ?? undefined,
         outfit: draft.outfit,
         gear: draft.gear,
         gearExcluded: draft.gearExcluded,
         desireThreads: draft.desireThreads,
+        // 接待主对话全量原文随旅程落库，编年史里是序章一章；
+        // 近距离聊聊有自己的记录，不混进来。本地会话仍在
+        // 转场成功后才清，失败不丢原文。
+        prologueMessages: session.messages,
         receptionSessionId: session.sessionId,
-        // 旧会话未经新一轮对话直接登车时的一次性兼容。
-        angelaAffinity: session.sessionId ? undefined : session.legacyAngela?.affinity,
-        angelaDeviation: session.sessionId ? undefined : session.legacyAngela?.deviation,
-        angelaTier: session.sessionId ? undefined : session.legacyAngela?.tier,
-        receptionMemories: session.sessionId ? [] : (session.legacyAngela?.memories ?? []),
+        // 旧会话未经新一轮对话直接转场时的一次性兼容。
+        receptionistAffinity: session.sessionId ? undefined : session.legacyReception?.affinity,
+        receptionistDeviation: session.sessionId ? undefined : session.legacyReception?.deviation,
+        receptionistTier: session.sessionId ? undefined : session.legacyReception?.tier,
+        receptionMemories: session.sessionId ? [] : (session.legacyReception?.memories ?? []),
       }),
     onSuccess: (detail) => {
       try {
@@ -698,7 +712,7 @@ export function ReceptionView({
           </div>
         )}
 
-        {/* 登车是转场邀请；输入框始终在，停留与拒绝永远有效 */}
+        {/* 转场是邀请；输入框始终在，停留与拒绝永远有效 */}
         <div
           className="sticky bottom-0 -mx-5 mt-8 px-5 pb-safe pt-6 sm:-mx-8 sm:px-8"
           style={{ background: `linear-gradient(to top, ${rc.palette.bg}, ${rc.palette.bg}f2, transparent)` }}
@@ -756,7 +770,7 @@ export function ReceptionView({
       </div>
 
       {/* 接待中的近景聊天：同一位她，绑接待会话——她记得刚才接待
-          里说的话，聊出的承诺/印象/记忆登车带入旅程。 */}
+          里说的话，聊出的承诺/印象/记忆随转场带入旅程。 */}
       {chatOpen && (
         <ChatView
           ui={ui}
@@ -777,13 +791,13 @@ export function ReceptionView({
             })),
             dialogueLength: messages.length,
             impression: session.impression,
-            legacyAngela: session.sessionId ? undefined : session.legacyAngela,
+            legacyReception: session.sessionId ? undefined : session.legacyReception,
           }}
           onSessionId={(sessionId) =>
             setSession((prev) =>
               prev.sessionId === sessionId
                 ? prev
-                : { ...prev, sessionId, legacyAngela: undefined },
+                : { ...prev, sessionId, legacyReception: undefined },
             )
           }
           onClose={() => setChatOpen(false)}

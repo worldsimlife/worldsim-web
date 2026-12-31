@@ -37,6 +37,12 @@ interface DayIndex {
   firstIdx: number;
 }
 
+interface Prologue {
+  messages: { role: "receptionist" | "guest"; text: string }[];
+  receptionName: string;
+  playerName: string;
+}
+
 interface Batch {
   turns: ChronicleTurn[];
   total: number;
@@ -44,6 +50,8 @@ interface Batch {
   prev: { day: number; phase: string } | null;
   hasEarlier: boolean;
   hasLater: boolean;
+  hasPrologue?: boolean;
+  prologue?: Prologue | null;
 }
 
 interface SearchHit {
@@ -170,6 +178,8 @@ export function Chronicle({
   });
   const [total, setTotal] = useState(totalTurns);
   const [days, setDays] = useState<DayIndex[]>([]);
+  const [hasPrologue, setHasPrologue] = useState(false);
+  const [prologue, setPrologue] = useState<Prologue | null>(null);
   const [prevMeta, setPrevMeta] = useState<{ day: number; phase: string } | null>(null);
   const [loading, setLoading] = useState<"earlier" | "later" | "jump" | null>(null);
   const [loadError, setLoadError] = useState(false);
@@ -209,6 +219,9 @@ export function Chronicle({
     for (const t of batch.turns) cacheRef.current.set(t.idx, t);
     setTotal(batch.total);
     setDays(batch.days);
+    if (batch.hasPrologue !== undefined) setHasPrologue(batch.hasPrologue);
+    // 序章原文只随到达第 1 幕的批送达，收到就留住，窗口到头时渲染。
+    if (batch.prologue) setPrologue(batch.prologue);
     setCacheTick((n) => n + 1);
   }, []);
 
@@ -364,6 +377,12 @@ export function Chronicle({
         const hi = batch.turns[batch.turns.length - 1].idx;
         setPrevMeta(batch.prev);
         setRange({ lo, hi });
+        if (targetIdx === -1) {
+          // 搜索命中序章：定位到序章章题。
+          setHighlightId(null);
+          requestScroll("chronicle-prologue");
+          return;
+        }
         const target =
           batch.turns.find((t) => t.idx === targetIdx) ?? batch.turns[0];
         setHighlightId(target.id);
@@ -537,17 +556,20 @@ export function Chronicle({
                   type="button"
                   onClick={() => {
                     clearQuery(false);
-                    void jumpToBatch({ aroundIdx: hit.idx }, hit.idx);
+                    if (hit.idx < 0) void jumpToBatch({ day: 0 }, -1);
+                    else void jumpToBatch({ aroundIdx: hit.idx }, hit.idx);
                   }}
                   className="w-full py-3.5 text-left"
                 >
                   <span className="flex flex-wrap items-baseline gap-x-2.5">
                     <span className="font-serif text-[16px] font-bold">
-                      {s.sceneTitleDisplay(hit.sceneTitle)}
+                      {hit.idx < 0 ? s.prologueTitle : s.sceneTitleDisplay(hit.sceneTitle)}
                     </span>
-                    <span className="text-xs text-[var(--dim)]">
-                      {s.dayPhaseLocation(hit.day, s.phase(hit.phase), hit.location)}
-                    </span>
+                    {hit.day > 0 && (
+                      <span className="text-xs text-[var(--dim)]">
+                        {s.dayPhaseLocation(hit.day, s.phase(hit.phase), hit.location)}
+                      </span>
+                    )}
                   </span>
                   <span className="mt-1 block font-serif text-sm leading-relaxed text-[var(--dim)]">
                     {hit.snippet.before}
@@ -596,6 +618,30 @@ export function Chronicle({
             <p role="status" className="py-2 text-center text-xs text-[var(--dim)]">
               {s.loadingScenes}
             </p>
+          )}
+          {range && range.lo === 0 && prologue && (
+            <section id="chronicle-prologue" className="min-w-0 scroll-mt-2">
+              <h3 className="mt-8 border-t border-[var(--border)] pt-6 text-center font-serif text-[19px] font-black">
+                {s.prologueTitle}
+              </h3>
+              <div className="pt-3">
+                {prologue.messages.map((m, mi) => (
+                  <div key={mi} className="mb-4">
+                    <p className={`text-xs font-bold ${m.role === "guest" ? "text-[var(--dim)]" : "text-[var(--accent)]"}`}>
+                      {m.role === "guest" ? prologue.playerName : prologue.receptionName}
+                    </p>
+                    {m.text.split(/\n\s*\n/).map((para, pi) => (
+                      <p
+                        key={pi}
+                        className={`mt-1 font-serif text-[16px] leading-[1.95] ${m.role === "guest" ? "italic text-[var(--dim)]" : ""}`}
+                      >
+                        {para.trim()}
+                      </p>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </section>
           )}
           {visible.map((turn) => {
             const prev = cacheRef.current.get(turn.idx - 1)
@@ -735,12 +781,14 @@ export function Chronicle({
             aria-label={s.jumpToDay}
             value=""
             onChange={(e) => {
+              if (e.target.value === "") return;
               const day = Number(e.target.value);
-              if (day) void jumpToBatch({ day });
+              void jumpToBatch({ day }, day === 0 ? -1 : undefined);
             }}
             className="h-8 min-h-8 w-[68px] shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)]/80 px-2 text-xs outline-none focus:border-[var(--accent)]"
           >
             <option value="">{s.jumpDayShort}</option>
+            {hasPrologue && <option value={0}>{s.prologueTitle}</option>}
             {days.map((d) => (
               <option key={d.day} value={d.day}>
                 {s.dayScenes(d.day, d.count)}

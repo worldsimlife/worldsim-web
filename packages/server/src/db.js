@@ -25,6 +25,7 @@ export function openDb(dataDir) {
       player_name TEXT,
       phase TEXT NOT NULL DEFAULT 'reception',
       state_json TEXT NOT NULL,
+      prologue_json TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -108,7 +109,7 @@ export function openDb(dataDir) {
   `);
 
   // Migration: reception sessions used to be bookkeeping rows bound to a
-  // journey; they now hold the pre-boarding reception state (draft,
+  // journey; they now hold the pre-transition reception state (draft,
   // receptionist relationship, processed turn results) before any journey
   // exists, so journey_id is nullable and state_json carries the session.
   const receptionCols = db.prepare('PRAGMA table_info(reception_sessions)').all();
@@ -135,6 +136,15 @@ export function openDb(dataDir) {
   const turnCols = db.prepare('PRAGMA table_info(turns)').all();
   if (!turnCols.some((c) => c.name === 'state_gz')) {
     db.exec('ALTER TABLE turns ADD COLUMN state_gz BLOB');
+  }
+
+  // Migration: the reception dialogue verbatim, carried into the journey
+  // at transition and read back as the chronicle's prologue chapter.
+  // Nullable: journeys started before this column have no prologue and
+  // the chronicle simply starts at day 1 for them.
+  const journeyCols = db.prepare('PRAGMA table_info(journeys)').all();
+  if (!journeyCols.some((c) => c.name === 'prologue_json')) {
+    db.exec('ALTER TABLE journeys ADD COLUMN prologue_json TEXT');
   }
 
   // Startup recovery: any pending left in 'processing' belongs to a previous

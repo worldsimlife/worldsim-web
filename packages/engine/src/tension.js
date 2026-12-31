@@ -358,18 +358,29 @@ const MECHANISM_LINES = [
 ];
 
 const MAGNITUDE_LINES = [
-  '报数参考量级：desireShift——需要被唤起而未被满足（被选择、被看见、靠近、被肯定、有进展、目标临近）+1〜5，日常延续 +0〜2，目标进入可及范围或竞争出现 +3〜8，受阻或悬而未决 +6〜12，被剥夺或威胁（被无视、被轻视、被替代、自主被冒犯、安全受威胁）+8〜15；被部分满足 −1〜−5，需要被明显填上一大块 −6〜−15；真实拒绝只 +2，不施压。被唤起报正数，需要被实质填上才算满足。',
-  'restraintShift：风险或代价变具体、原则被触碰 +1〜15；安全感增加、代价感降低、忍耐松动 −1〜−15。pressureShift：要求新增或逼近 +2〜8，要求超过应对资源、局面失控感 +8〜15，要求解除、得到支持、掌控感回来 −2〜10，日常延续 0〜2；渴望与调节相持不下本身也是负荷，可计入。defenseShift：多数轮次为 0，防御不动是常态；高压下被击中要害（羞辱、背叛、自我叙事被证伪）−2〜5，持续承压的日常轮次 −1，被稳稳接住、修复性经历 +1〜3；信任下主动放下戒备不报负数——那是 restraintShift 与 pressureShift 负数、guardShift 负数，defenseShift 为 0 或 +1〜3。',
+  "报数 量级（单次事件 / 一天总量 / 端点与极端含义）：",
+  "渴望（快变量）：需要被唤起 +1〜5，受阻悬而未决 +6〜12，被剥夺威胁 +8〜15；被部分满足 −1〜5，明显填上一大块 −6〜15。/ 一天单向涨落寻常 5〜12，强烈的一天 15〜25（涨与落分开计）。/ 100：所有没被满足的需要同时压到顶，理智、体面、后果都拦不住——不是「想要」，是「必须现在、不计代价也要立刻行动」。0：需要全被满足，无所求，整个人是松的。实际在涨到忍耐极限（85〜100）时先失控，100 是理论满格；彻底满足后落回低位、余韵升起。",
+  "自我调节：安全感增加、代价感降低 −1〜5；风险或代价变具体、原则被触碰 +1〜5，触及根本 +6〜15。/ 一天松动或收紧寻常 3〜8。/ 100：压住冲动的力量满格——心里再翻腾，面上什么都不说、什么都不做。0：没有任何压制力量，想什么说什么、想做什么做什么，冲动直接成行动。低于渴望即压不住渴望。",
+  "压力（快变量）：要求新增逼近 +2〜8，超过应对资源、失控感 +8〜15；要求解除、得到支持 −2〜10。/ 一天单向涨落寻常 5〜12，强烈的一天 15〜25（涨与落分开计）。/ 100：外部要求与内部冲突彻底超过应对资源——脑子转不动，判断和行动都变形，只剩应激。0：没有任何负荷，游刃有余。85 以上临界，防御同时低是结构在碎。",
+  "防御完整度（慢变量）：多数轮次 0；持续承压 −1，被击中要害 −2〜5；被稳稳接住、修复 +1〜3。信任下放下戒备不报负数。/ 一天寻常不动，掉 10 是结构大损。/ 0：自我叙事崩了——说的话前后矛盾，情绪失控，否认、投射、退行全开，言行和平时判若两人，维持不住「我是谁、我在做什么」。100：结构完好，知道自己是谁、要什么、底线在哪，压力再大也不变形（寻常在 85 上下，修复上限 90，100 是理论满格）。40 以下动摇，15 以下崩解边缘。",
+  "戒备（关系层，慢变量）：言语示好 1 点上下，实际行动、守约、并肩经历具体的事 2〜3，重大托付 4〜5；同类示好边际递减。/ 一天下降寻常 3〜5，整天经历具体的事 6〜10，超过要有改变关系性质的大事，初识更慢；回升可以比下降快，被失信冒犯一天回升 5〜10 不奇怪。/ 100：把对方当明确的威胁，一句话都不信、一步都不让靠近，随时准备反击或离开。0：完全不设防，后背全交出来，最脆弱的样子也不藏。约 70 初识、50 熟悉、30 信任的同伴、15 亲近，言行亲疏与所在带一致。",
+  "好感（关系层，慢变量）：量级同戒备；被刺伤、被轻视时下降，量级对称，重大背叛一次 −4〜5 以上。/ 一天寻常 3〜5，密集 6〜10。/ 100：这个人进了生命中心，为他改计划、改命都愿意。−100：深仇大恨，见面就是清算。0：陌生人，无感。10 有好感，15 言行已显亲近，30 深厚。",
+  "余韵与忍耐极限不报数：余韵 100 是被彻底满足后的慵懒满格，什么都不想争，身体和心里都是满的；0 是没有余韵，需要重新开始累积。忍耐极限 85〜100 是这一周期能忍到哪，满足后重新定。",
+  "这是量级参考不是硬上限，报多少由你按这个人、这一天的事自己判；真正的大事可以例外，但例外要有大事撑着。",
   'released 只在本轮渴望被彻底满足时为 true（代码落账：渴望落至低位、余韵升起、极限重掷、压力卸一截）。feeling 变了才填：一句话，写这一轮让数值动起来的那个感受，不用机制的词——不说「渴望被填上」「被选择」这类分类汇报，写具体浮上来的东西；没变省略，沿用上一句。',
 ];
 
-/** System-prompt lines for the main stage (narrative perspective). */
-export function tensionMainSystemLines() {
+/** System-prompt lines for the main stage (narrative perspective).
+ * The tier-up gate line only rides along for packs that declare the
+ * autonomy ladder. */
+export function tensionMainSystemLines({ autonomyTiers = false } = {}) {
   return [
     '- 张力—压力账：每位角色一本六属性账（渴望、自我调节、压力、防御完整度、余韵、忍耐极限）加对玩家的戒备，状态行只给在场角色。结算时只为在场、或本幕做了关键决定（decisions 里）的人报数，其余人不写这些字段、不替缺席者评估；guardShift 只报本幕与玩家当面互动的人。字段：desireShift / restraintShift / pressureShift（各 −15〜15）、defenseShift（−5〜5）、guardShift（−10〜10）、released、feeling。稀疏：没变化不写。',
     ...MECHANISM_LINES.map((l) => `- ${l}`),
     ...MAGNITUDE_LINES.map((l) => `- ${l}`),
-    '- 自主性升档闸门读数值：压力 ≥85 且防御完整度 ≤15 的那一幕才可申请升一档（tierUp），代码裁决；渴望到极限是失控追求，不触发升档，两个事件分开。',
+    ...(autonomyTiers
+      ? ['- 自主性升档闸门读数值：压力 ≥85 且防御完整度 ≤15 的那一幕才可申请升一档（tierUp），代码裁决；渴望到极限是失控追求，不触发升档，两个事件分开。']
+      : []),
   ];
 }
 
@@ -382,6 +393,17 @@ export function tensionChatSystemLines() {
   ];
 }
 
+/** Relationship-stage word for a guard value, derived from the bands
+ * in the magnitude lines (display derivation only, never a gate). */
+export function guardStageWord(guard) {
+  const g = roundInt(guard ?? TENSION_DEFAULTS.guard);
+  if (g >= 85) return '戒备深重';
+  if (g >= 60) return '初识';
+  if (g >= 40) return '熟悉';
+  if (g >= 23) return '信任的同伴';
+  return '亲近';
+}
+
 /**
  * Per-character state lines. Main stage: third person, present
  * characters only (caller gates). Chat: second person.
@@ -389,11 +411,12 @@ export function tensionChatSystemLines() {
 export function tensionStateLines(c, name, { secondPerson = false } = {}) {
   if (!hasTension(c)) return [];
   const who = secondPerson ? '你' : name;
+  const guard = roundInt(c.guard ?? TENSION_DEFAULTS.guard);
   const lines = [
     `张力账（引擎层）：${who}渴望 ${roundInt(c.desire)}，自我调节 ${roundInt(c.restraint)}，`
     + `压力 ${roundInt(c.pressure)}，防御完整度 ${roundInt(c.defense)}，`
     + `余韵 ${roundInt(c.afterglow)}，忍耐极限 ${roundInt(c.threshold)}，`
-    + `对玩家戒备 ${roundInt(c.guard ?? TENSION_DEFAULTS.guard)}。`,
+    + `对玩家戒备 ${guard}（${guardStageWord(guard)}）。`,
   ];
   if (c.feeling) {
     lines.push(secondPerson
@@ -423,7 +446,7 @@ export const TENSION_SHIFT_SCHEMA = {
   },
   guardShift: {
     type: 'number',
-    description: '对玩家戒备变化 −10〜10，只在与玩家互动时报；信任放下戒备报负数。',
+    description: '对玩家戒备变化 −10〜10，只在与玩家互动时报；信任放下戒备报负数。慢变量，量级见系统提示的报数参考。',
   },
   released: {
     type: 'boolean',

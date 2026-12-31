@@ -1,4 +1,4 @@
-import { TIERS } from './constants.js';
+import { TIERS, autonomyTiersEnabled } from './constants.js';
 import { TENSION_SHIFT_SCHEMA } from './tension.js';
 
 const stringArray = { type: 'array', items: { type: 'string' } };
@@ -6,9 +6,13 @@ const stringArray = { type: 'array', items: { type: 'string' } };
 /**
  * JSON Schema for one turn's settlement — the single structured output the
  * LLM returns per turn. Only `narration` and `options` are required;
- * everything else is sparse and may be omitted or empty when nothing changed.
+ * everything else is sparse and may be omitted or empty when nothing
+ * changed. Autonomy-tier fields (deviation, tier-up, residue) exist
+ * only for packs that declare the ladder; other worlds never see them.
  */
-export const SETTLEMENT_SCHEMA = {
+export function settlementSchema(seed) {
+  const tiers = autonomyTiersEnabled(seed);
+  return {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   title: 'WorldSimSettlement',
   type: 'object',
@@ -24,7 +28,9 @@ export const SETTLEMENT_SCHEMA = {
     timeOfDay: { type: 'string' },
     advanceDay: {
       type: 'boolean',
-      description: '本幕跨入新的一天（循环重置）时为 true，其余省略。跨天结算由代码执行：档位不回落、偏离打折、张力账按档位回落或衰减修复。',
+      description: tiers
+        ? '本幕跨入新的一天（循环重置）时为 true，其余省略。跨天结算由代码执行：档位不回落、偏离打折、张力账按档位回落或衰减修复。'
+        : '本幕跨入新的一天时为 true，其余省略。跨天结算由代码执行：张力账衰减修复。',
     },
     options: {
       type: 'array',
@@ -59,8 +65,11 @@ export const SETTLEMENT_SCHEMA = {
         properties: {
           name: { type: 'string' },
           present: { type: 'boolean' },
-          affinityDelta: { type: 'number' },
-          deviationDelta: { type: 'number' },
+          affinityDelta: {
+            type: 'number',
+            description: '对玩家好感变化，稀疏结算：多数幕省略或 0。慢变量，量级见系统提示的报数参考。',
+          },
+          ...(tiers ? { deviationDelta: { type: 'number' } } : {}),
           // Tension ledger report (tension.js): only for characters
           // present or making a key decision this turn; guardShift
           // only for present interaction with the player.
@@ -77,11 +86,15 @@ export const SETTLEMENT_SCHEMA = {
             type: 'string',
             description: '服饰/随身变化的剧情依据：逐字引用本幕 narration 中的原句，否则闸门拒绝落账。',
           },
-          tierUp: {
-            type: 'boolean',
-            description: '申请升一档。仅当压力 ≥85 且防御完整度 ≤15 时代码闸门放行，一次一级、只升不降。',
-          },
-          requestedTier: { type: 'string', enum: TIERS },
+          ...(tiers
+            ? {
+                tierUp: {
+                  type: 'boolean',
+                  description: '申请升一档。仅当压力 ≥85 且防御完整度 ≤15 时代码闸门放行，一次一级、只升不降。',
+                },
+                requestedTier: { type: 'string', enum: TIERS },
+              }
+            : {}),
         },
       },
     },
@@ -142,7 +155,7 @@ export const SETTLEMENT_SCHEMA = {
       type: 'string',
       description: '本幕值得长期记住的一句事实；没有就留空。',
     },
-    residueUpdates: {
+    ...(tiers ? { residueUpdates: {
       type: 'array',
       description: '残留记忆：仅 advanceDay 跨天时写，为每位今日共同经历过的循环角色一条。residueFragment 是漂移档碎片版（重要人+重要事，精确可利用信息模糊掉）；residueTrace 是脚本档残痕版，必须比 residueFragment 更短更模糊、至多 40 字、只剩情绪与画面、不出现人名与具体事。两档不可写反。账本将满时另给 mergedResidueFragment/mergedResidueTrace 合并最旧碎片（同样 trace 更短更模糊）。非跨天省略。',
       items: {
@@ -156,7 +169,7 @@ export const SETTLEMENT_SCHEMA = {
           mergedResidueTrace: { type: 'string', maxLength: 40, description: '合并总残痕的脚本档残痕版：比 mergedResidueFragment 更短更模糊，至多 40 字，无人名无具体事。' },
         },
       },
-    },
+    } } : {}),
     desireThreadUpdates: {
       type: 'array',
       description: '玩家欲望的多条线索，可新增、演化、了结；引擎内部评估，不下发 UI。',
@@ -205,7 +218,7 @@ export const SETTLEMENT_SCHEMA = {
     },
     phaseTransition: {
       type: ['object', 'null'],
-      description: '阶段转场，如接待结束登车进入旅程。只向前，不回退。',
+      description: '阶段转场，如接待结束进入旅程。只向前，不回退。',
       properties: {
         to: { type: 'string', enum: ['reception', 'journey'] },
         location: { type: 'string' },
@@ -214,4 +227,8 @@ export const SETTLEMENT_SCHEMA = {
       },
     },
   },
-};
+  };
+}
+
+/** Generic schema with no pack mechanisms declared. */
+export const SETTLEMENT_SCHEMA = settlementSchema(null);

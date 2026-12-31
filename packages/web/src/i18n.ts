@@ -172,6 +172,7 @@ export interface UiStrings {
   showRecentMemories: string;
   showAllMemories: (count: number) => string;
   dayTitle: (day: number) => string;
+  prologueTitle: string;
   chapterScenes: (count: number, phases: string) => string;
   current: string;
   earlierCount: (count: number) => string;
@@ -377,6 +378,7 @@ const zh: UiStrings = {
   showRecentMemories: "只看最近记下的",
   showAllMemories: (count) => `展开全部 ${count} 条`,
   dayTitle: (day) => `第${day}天`,
+  prologueTitle: "序章",
   chapterScenes: (count, phases) => `${count} 幕 · ${phases}`,
   current: "当前",
   earlierCount: (count) => `更早的 ${count} 幕`,
@@ -573,6 +575,7 @@ const en: UiStrings = {
   showRecentMemories: "Only the most recent",
   showAllMemories: (count) => `Show all ${count}`,
   dayTitle: (day) => `Day ${day}`,
+  prologueTitle: "Prologue",
   chapterScenes: (count, phases) => `${count} scenes · ${phases}`,
   current: "Current",
   earlierCount: (count) => `${count} earlier scenes`,

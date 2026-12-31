@@ -148,7 +148,25 @@
         "reputation": 5,
         "trait": "光线与凝视。别人来这里找刺激，你来这里找一张脸。"
       }
-    }
+    },
+    "guidance": "安吉拉在迎宾中心迎接客人，探看他的欲望。开场问的「带到多远、不想被带去的地方」是双关：表面是行程，底下是欲望的边界与底线；客人的回答按这层意思读，记入欲望线索。",
+    "gearKinds": [
+      "左轮",
+      "步枪",
+      "霰弹",
+      "手枪",
+      "枪套",
+      "猎刀",
+      "怀表",
+      "账本",
+      "汇票",
+      "通缉令",
+      "手铐",
+      "医药箱",
+      "吗啡",
+      "解剖笔记",
+      "马"
+    ]
   },
   "chat": {
     "characters": [
@@ -409,5 +427,6 @@
     "interlocks": 11,
     "conflicts": 5
   },
-  "generatedBy": "tools/pack-import/import.js"
+  "generatedBy": "tools/pack-import/import.js",
+  "autonomyTiers": true
 }

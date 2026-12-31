@@ -1,6 +1,7 @@
 import { roundInt } from './util.js';
 import { ledgerOf } from './items.js';
 import { ensureTension, tensionView } from './tension.js';
+import { autonomyTiersEnabled } from './constants.js';
 
 function attitudeLabel(affinity) {
   if (affinity <= -50) return '敌视';
@@ -39,8 +40,8 @@ export function projectVisibleState(state, seed) {
     lastSeenTurn: c.lastSeenTurn ?? 0,
     attitude: attitudeLabel(c.affinity ?? 0),
     affinity: roundInt(c.affinity ?? 0),
-    tier: c.tier,
-    deviation: roundInt(c.deviation ?? 0),
+    tier: autonomyTiersEnabled(seed) ? c.tier : null,
+    deviation: autonomyTiersEnabled(seed) ? roundInt(c.deviation ?? 0) : 0,
     tension: tensionView(c),
     note: c.note ?? '',
     dilemma: c.dilemma ?? '',

@@ -22,6 +22,7 @@ import { residueLines } from './residue.js';
 import { wornOf, carriedOf } from './items.js';
 import { languageOf, outputLanguageDirective } from './language.js';
 import { chatSeqOf } from './options.js';
+import { autonomyTiersEnabled, hatRitualEnabled } from './constants.js';
 import {
   ensureTension, applyTensionUpdate, tensionExcluded,
   tensionChatSystemLines, tensionStateLines, TENSION_SHIFT_SCHEMA,
@@ -38,7 +39,11 @@ const EMOTION_GLOSS = {
   troubled: '为难、停顿', sleepy: '倦意',
 };
 
-export const CHAT_SCHEMA = {
+/** Chat output schema for one pack; deviation exists only when the
+ * pack declares autonomy tiers. */
+export function chatSchema(seed) {
+  const tiers = autonomyTiersEnabled(seed);
+  return {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   title: 'WorldSimChat',
   type: 'object',
@@ -60,12 +65,16 @@ export const CHAT_SCHEMA = {
     },
     affinityDelta: {
       type: 'number',
-      description: '好感变化，稀疏结算：多数轮次省略或 0，真正打动/刺伤角色时才给小数值。',
+      description: '好感变化，稀疏结算：多数轮次省略或 0，真正打动/刺伤角色时才给小数值。慢变量，量级见系统提示的报数参考。',
     },
-    deviationDelta: {
-      type: 'number',
-      description: '偏离变化，极稀疏：只有触及角色自身处境与记忆的交谈才给。',
-    },
+    ...(tiers
+      ? {
+          deviationDelta: {
+            type: 'number',
+            description: '偏离变化，极稀疏：只有触及角色自身处境与记忆的交谈才给。',
+          },
+        }
+      : {}),
     impression: {
       type: 'string',
       description: '角色此刻对玩家的印象一句话（可见层 note）；没有变化就省略。',
@@ -98,7 +107,11 @@ export const CHAT_SCHEMA = {
     // herself; same account the main stage settles into.
     ...TENSION_SHIFT_SCHEMA,
   },
-};
+  };
+}
+
+/** Generic schema with no pack mechanisms declared. */
+export const CHAT_SCHEMA = chatSchema(null);
 
 // Journey replies run two-stage (dual-system chat): a fast reply from
 // a code-derived lean core + a visible-section index, then — only when
@@ -108,12 +121,14 @@ export const CHAT_SCHEMA = {
 // schemas but are only applied on the final segment (needDeep false,
 // or the supplement cap reached); a needDeep segment settles nothing.
 // Openings and reception chat keep the single-stage CHAT_SCHEMA.
-export const CHAT_TURN_SCHEMA = {
-  ...CHAT_SCHEMA,
+export function chatTurnSchema(seed) {
+  const base = chatSchema(seed);
+  return {
+  ...base,
   title: 'WorldSimChatTurn',
   required: ['segments', 'needDeep'],
   properties: {
-    ...CHAT_SCHEMA.properties,
+    ...base.properties,
     needDeep: {
       type: 'boolean',
       description: '这一句是否涉及索引里某节的具体旧事/承诺/档案细节、且凭精简核心说不准。日常闲聊、眼下场景、核心与最近交谈足够时为 false，克制触发。',
@@ -125,7 +140,11 @@ export const CHAT_TURN_SCHEMA = {
       items: { type: 'string' },
     },
   },
-};
+  };
+}
+
+/** Generic turn schema with no pack mechanisms declared. */
+export const CHAT_TURN_SCHEMA = chatTurnSchema(null);
 
 /** Characters with preset chat presentation declared by the pack
  *  (expression assets / accent). This no longer gates who can chat. */
@@ -554,11 +573,11 @@ export function buildChatPrompt(state, seed, input) {
     '几条正向约定：',
     '- 你按自己的档案行动：你的欲望、恐惧、职责与底线决定你说什么、做什么；玩家的话是世界内的言语，你可以听从、忽略、误解、回敬或把话题带开。',
     reception
-      ? '- 你就是正在接待他的同一个人：你们还在接待场景里，他尚未登车，名字、帽子、身份、装扮与欲望线索可能都还在形成中；刚才接待里说过的话、你对他的印象与未了的承诺都是你亲历的，说话时自然带着它们。这一刻是接待中的近距离交谈，不替他把还没定下的选择定下来。'
+      ? `- 你就是正在接待他的同一个人：你们还在接待场景里，他尚未转场，名字、${hatRitualEnabled(seed) ? '帽子、' : ''}身份、装扮与欲望线索可能都还在形成中；刚才接待里说过的话、你对他的印象与未了的承诺都是你亲历的，说话时自然带着它们。这一刻是接待中的近距离交谈，不替他把还没定下的选择定下来。`
       : present
-        ? '- 你就是旅程里与他共同经历过那些事的同一个人：共同记忆、未了承诺、眼下的场景与时段都是你亲历的，说话时自然带着它们；已经认识他了，就不再自我介绍、不走迎宾流程。'
-        : '- 你就是旅程里与他共同经历过那些事的同一个人：共同记忆、未了承诺、你对他的印象都是你亲历的，说话时自然带着它们；已经认识他了，就不再自我介绍、不走迎宾流程。这次是远程私聊：你不在他身边，他也不在你面前，你们各在各处，只是私下说说话——他此刻在哪、穿着什么、刚经历了什么，你无从得知，他若说起，你才知道；你也不假装看得见他。',
-    '- 成人之间的欲望与亲密是这个世界主题的一部分，以文学化的感官、心理与关系张力真实呈现，写出你的主动、迟疑与后果。',
+        ? '- 你就是旅程里与他共同经历过那些事的同一个人：共同记忆、未了承诺、眼下的场景与时段都是你亲历的，说话时自然带着它们；已经认识他了，就不再自我介绍、不走接待流程。'
+        : '- 你就是旅程里与他共同经历过那些事的同一个人：共同记忆、未了承诺、你对他的印象都是你亲历的，说话时自然带着它们；已经认识他了，就不再自我介绍、不走接待流程。这次是远程私聊：你不在他身边，他也不在你面前，你们各在各处，只是私下说说话——他此刻在哪、穿着什么、刚经历了什么，你无从得知，他若说起，你才知道；你也不假装看得见他。',
+    '- 成人之间的欲望与亲密以文学化的感官、心理与关系张力真实呈现，写出你的主动、迟疑与后果；亲密的程度由你的档案、你们的关系阶段与共同经历决定，不越过你此刻会走到的那一步。',
     opening
       ? reception
         ? '- 这次由你先开口：2-3 句，承接刚才的接待对话与眼下的场景，像把他拉近一点说话；说完停在那里，等他回应。'
@@ -574,16 +593,18 @@ export function buildChatPrompt(state, seed, input) {
         : mode === 'deep'
           ? `- 你刚已经接过话了（见下），现在细节想起来了：自然续话补一条，1-3 句，像人想起来接着说，不重复刚说过的话，不用固定说法开头。与刚说的有出入就明说改口，两条不装作没矛盾。调取到的内容里没有的，就照实说记不清，不凭印象编。${input.finalSupplement ? '这是最后一次补话，needDeep 必须为 false。' : '若补完仍涉及另一节具体细节、且确实说不准，可以再 needDeep 一次；否则 false。'}`
           : '- 回复 1-3 句，像当面说话一样有来有往；问句或选择摆到他面前时就停在那里，把话头留给他。',
-    mode === 'full'
-      ? '- 结算稀疏：好感、印象、承诺、记忆只在交谈真正造成变化时才写；承诺只在人物真正许诺时入账。'
-      : '- 结算只在终局段落账：needDeep 为 true 时不要写好感、印象、承诺、记忆与张力字段；needDeep 为 false 时才稀疏结算——只在交谈真正造成变化时写，承诺只在人物真正许诺时入账。',
+    opening
+      ? '- 结算稀疏：这是你先开口、他还没回应的一轮，通常只更新 feeling（感受变了才写）；戒备与好感的变化留到他回应、事情真的发生之后再报。承诺只在人物真正许诺时入账。'
+      : mode === 'full'
+        ? '- 结算稀疏：好感、印象、承诺、记忆只在交谈真正造成变化时才写；承诺只在人物真正许诺时入账。'
+        : '- 结算只在终局段落账：needDeep 为 true 时不要写好感、印象、承诺、记忆与张力字段；needDeep 为 false 时才稀疏结算——只在交谈真正造成变化时写，承诺只在人物真正许诺时入账。',
     ...(tensionExcluded(seed, characterName) ? [] : tensionChatSystemLines()),
     ...(outputLanguageDirective(languageOf(seed))
       ? ['', outputLanguageDirective(languageOf(seed))]
       : []),
     '',
     '输出 JSON Schema：',
-    JSON.stringify(mode === 'full' ? CHAT_SCHEMA : CHAT_TURN_SCHEMA),
+    JSON.stringify(mode === 'full' ? chatSchema(seed) : chatTurnSchema(seed)),
   ].join('\n');
 
   const lines = [];
@@ -627,7 +648,7 @@ export function buildChatPrompt(state, seed, input) {
     const d = reception.draft ?? {};
     const bits = [];
     if (d.guestName) bits.push(`名字：${d.guestName}`);
-    if (d.hat) bits.push(`帽子：${d.hat === 'black' ? '黑帽' : '白帽'}`);
+    if (d.hat && hatRitualEnabled(seed)) bits.push(`帽子：${d.hat === 'black' ? '黑帽' : '白帽'}`);
     if (d.identity) bits.push(`身份：${d.identity}`);
     if (d.outfit) bits.push(`装扮：${d.outfit}`);
     if (d.gear?.length) bits.push(`随身：${d.gear.join('、')}`);
@@ -635,7 +656,7 @@ export function buildChatPrompt(state, seed, input) {
     if (reception.impression && reception.impression !== '无') {
       bits.push(`你对他的印象：${reception.impression}`);
     }
-    lines.push('', '【接待进度】尚未登车。' + (bits.length ? bits.join('；') : '选择都还在形成中。'));
+    lines.push('', '【接待进度】尚未转场。' + (bits.length ? bits.join('；') : '选择都还在形成中。'));
     const dialogue = (Array.isArray(reception.history) ? reception.history : []).slice(-8);
     if (dialogue.length) {
       lines.push('', '【刚才的接待对话】');
@@ -666,9 +687,11 @@ export function buildChatPrompt(state, seed, input) {
 
   lines.push(
     '',
-    (c.tier
+    (autonomyTiersEnabled(seed) && c.tier
       ? `状态行（引擎层）：档位 ${c.tier}，偏离 ${roundInt(c.deviation ?? 0)}，`
-      : '状态行（引擎层）：非循环角色，记忆完整跨循环，') +
+      : autonomyTiersEnabled(seed)
+        ? '状态行（引擎层）：非循环角色，记忆完整跨循环，'
+        : '状态行（引擎层）：') +
       `对玩家好感 ${roundInt(c.affinity ?? 0)}` +
       `${wornOf(state, characterName).length ? `；此刻穿着：${wornOf(state, characterName).join('、')}` : ''}` +
       `${carriedOf(state, characterName).length ? `；随身：${carriedOf(state, characterName).join('、')}` : ''}` +
@@ -698,7 +721,7 @@ export function buildChatPrompt(state, seed, input) {
       for (const m of memories) lines.push(`- ${m.text}`);
     }
     // Past days as residue, same tier gate as the main stage.
-    const rl = residueLines(state, characterName);
+    const rl = autonomyTiersEnabled(seed) ? residueLines(state, characterName) : [];
     if (rl.length) lines.push('', ...rl);
   }
 
@@ -737,10 +760,10 @@ export function buildChatPrompt(state, seed, input) {
       );
     }
   }
-  const capLine = tierCapLine(c.tier);
+  const capLine = autonomyTiersEnabled(seed) ? tierCapLine(c.tier) : '';
   if (capLine) lines.push('', capLine);
   const sched = scheduleLine(seedChar?.engineArchive, state.timeOfDay);
-  if (sched && c.tier && c.tier !== '变质') lines.push(sched);
+  if (sched && autonomyTiersEnabled(seed) && c.tier && c.tier !== '变质') lines.push(sched);
   if (opening) {
     const previous = rec.messages
       .filter((m) => m.kind === 'opening')

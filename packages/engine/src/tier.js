@@ -1,8 +1,9 @@
 // Autonomy-tier cognition caps, ported from upstream WorldSim
 // loop_machinery §2.3 （行为档位上限）: the tier is a ceiling on what a
 // looping character can think and do, not just a state value. A scripted
-// host lives an ordinary day at their job; only an awakened one can
-// reason about the loop. Everything here is prompt assembly only —
+// character lives an ordinary day at their post; only an awakened one
+// can reason about the loop. Only packs that declare autonomy tiers
+// (constants.js autonomyTiersEnabled) ever feed these lines. Everything here is prompt assembly only —
 // archives and ledgers stay complete in storage, visibility is gated
 // by tier, and assembly only ever removes text (no extra LLM calls).
 
@@ -12,7 +13,7 @@ const AWAKE = new Set(['觉醒', '变质']);
 export function tierCapLine(tier) {
   switch (tier) {
     case '脚本':
-      return '认知上限（脚本）：今天是小镇正常的一天，他/她按作息做自己的工作，只知道自己生活里的世界。客人说怪话就当客人喝多了或在逗人，笑着带开、回到手头活计；最多一瞬停顿或莫名的熟悉，不追问自己的本质、不对自己的记忆下断言、不为明天做自我约定。拉扯落在工作与人情上。';
+      return '认知上限（脚本）：今天是正常的一天，他/她按作息做自己的事，只知道自己生活里的世界。旁人说怪话就当对方喝多了或在逗人，笑着带开、回到手头活计；最多一瞬停顿或莫名的熟悉，不追问自己的本质、不对自己的记忆下断言、不为明天做自我约定。拉扯落在日常与人情上。';
     case '漂移':
       return '认知上限（漂移）：日子大体照常，偶有既视感、梦境碎片或莫名的怕，短暂出神后回到作息；碎片不成串、不推理成结论，离岗只是短暂的，终会回到岗位。';
     case '觉醒':
@@ -86,7 +87,7 @@ export function scheduleLine(engineArchive, timeOfDay) {
 }
 
 /** Whether a raw memory may be fed to a character of this tier today.
- *  Scripted and drift hosts wake to a normal day: only today's raw
+ *  Scripted and drift characters wake to a normal day: only today's raw
  *  memories are theirs — past days reach them as residue fragments /
  *  traces (see residue.js), never as raw fact. Awakened and
  *  non-looping keep all. Memories without a day stamp predate the

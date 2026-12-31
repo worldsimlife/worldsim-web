@@ -10,9 +10,9 @@
 // 失败都不阻塞交谈。没有表情套的界面另有一行表情文字随逐句
 // emotion 变化（基准图覆盖时也显示），有表情套的不加——脸本身
 // 在演。
-// 两个入口、同一位她：旅程中绑 journeyId；接待中（尚未登车）绑
+// 两个入口、同一位她：旅程中绑 journeyId；接待中（尚未转场）绑
 // reception 会话——接待对话与草稿喂给她，聊天结算的承诺/印象/记忆
-// 随登车带入旅程，回到接待她也记得近距离说过的话。
+// 随转场带入旅程，回到接待她也记得近距离说过的话。
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -149,7 +149,7 @@ export interface ReceptionChatTarget {
   sessionId?: string;
   draft: {
     guestName: string;
-    hat: "white" | "black" | null;
+    hat?: "white" | "black" | null;
     identity: string | null;
     outfit: string;
     gear: string[];
@@ -158,13 +158,13 @@ export interface ReceptionChatTarget {
     desire: string;
     desireResolved: boolean;
   };
-  history: { role: "angela" | "guest"; text: string }[];
+  history: { role: "receptionist" | "guest"; text: string }[];
   /** 接待对话的完整条数。history 是截断后喂提示词的尾巴，条数封顶；
    *  开场水位要用完整条数，否则对话超过截断上限后水位再也涨不动，
    *  接待推进了她也不会重新开口。 */
   dialogueLength: number;
   impression: string;
-  legacyAngela?: {
+  legacyReception?: {
     affinity: number;
     deviation: number;
     tier: "脚本" | "漂移" | "觉醒" | "变质";
@@ -191,7 +191,7 @@ export function ChatView({
   character?: string;
   journey: { day: number; phase: string; location: string; sceneTitle: string; guestName: string };
   reception?: ReceptionChatTarget;
-  /** 接待聊天建/续会话后回告 sessionId，登车时绑同一会话带入。 */
+  /** 接待聊天建/续会话后回告 sessionId，转场时绑同一会话带入。 */
   onSessionId?: (sessionId: string) => void;
   onClose: () => void;
 }) {
@@ -210,7 +210,7 @@ export function ChatView({
   const chat = chatUiFor(ui.chat, character ?? ui.chat.character, ui.language);
   // 深色近景（Clementine/Maeve 的酒馆暗光）前，暖白玻璃会变成
   // 一块灰雾、深字压在亮皮肤上读不清；这类图改用深色玻璃配奶油字，
-  // 浅色图（Angela 白厅、Dolores 门廊）保持原样。按 backdrop 首色
+  // 浅色图保持原样。按 backdrop 首色
   // 亮度判定，新角色素材自动生效。
   const darkGlass = (() => {
     const hex = /#([0-9a-f]{6})/i.exec(chat.backdrop ?? "")?.[1];
@@ -645,7 +645,7 @@ export function ChatView({
       setScene(data.scene);
       noteSessionId(data.sessionId);
       // 承诺/印象/记忆已落同一账本：关系页与旅程页随之更新。
-      // 接待中则落接待会话账本，登车带入，回到接待她记得。
+      // 接待中则落接待会话账本，随转场带入，回到接待她记得。
       // 快回欠补条时结算还没落，失效推迟到补话终局（runSupplements）。
       if (journeyId && !data.pendingDeep) {
         void queryClient.invalidateQueries({ queryKey: ["journey", journeyId] });
@@ -729,7 +729,7 @@ export function ChatView({
     : supplementWaiting
       ? waitingBase.replace("在想", "还在想").replace("are thinking", "are still thinking")
       : waitingBase;
-  // 点缀色取角色的标志色（Angela 是砖红唇），发送圆钮与用户气泡同色。
+  // 点缀色取角色的标志色，发送圆钮与用户气泡同色。
   const accent = chat.accent ?? ui.threshold.palette.line;
   const onAccent = chat.onAccent ?? "#fff8ec";
   const hasDraft = text.trim() !== "";
@@ -1231,7 +1231,7 @@ function ChatDefaultLayer({
    与回落平静统一约 800ms，不伴随眨眼）；
    近景图按人脸锚点对齐旧方形构图——
    眼睛落点与气泡相对位置不变，衣裙自然向下续到气泡与输入框
-   之后；素材比例走 framing.aspect（Angela 竖图 1088×2368、
+   之后；素材比例走 framing.aspect（默认竖图 1088×2368、
    玛莲娜半身图 1010×1177 都按真实比例，绝不拉伸），图外区域
    由原图边缘像素延展渐糊补满。
    WebGL 不可用或减少动效时静态图照常显示。 */
@@ -1278,11 +1278,11 @@ void main() {
   float v = cuv.y;
   // 竖图 UV：脸在上部（发顶 0.02、眼 0.21-0.23、下巴 0.36），
   // 衣领 0.39-0.44，肩 0.44-0.52，胸 0.50-0.65。分带与幅度
-  // 对照独立 Angela 聊天空间的 PersonCanvas：头整块刚性微晃
+  // 对照独立聊天空间的 PersonCanvas：头整块刚性微晃
   // （下巴以上权重全满、颈部渐变，不让下颌滞后额头剪切脸），
   // 呼吸扩胸只在胸带、肩颈纵向微升，滞后摆动在裙身下部
   // （远离脸，不在发顶与脸互相剪切），底部固定。
-  // 分带按 Angela 竖图定的解剖位置；另一位角色的构图整体上下
+  // 分带按默认竖图定的解剖位置；另一位角色的构图整体上下
   // 错开时，uBandShift 把分带跟着她的下巴/衣领/胸带一起移。
   float bv = v - uBandShift;
   float wHead = smoothstep(0.44, 0.34, bv);
@@ -1471,7 +1471,7 @@ function ChatPerson({
       eye1: uni("uEye1"), eye2: uni("uEye2"), bandShift: uni("uBandShift"),
       fit: uni("uFit"),
     };
-    // 构图锚点按角色配置（缺省 Angela 实测值）：眨眼遮罩中心贴
+    // 构图锚点按角色配置（缺省为默认竖图实测值）：眨眼遮罩中心贴
     // 她的虹膜，分带跟着她的解剖位置走。
     const framing = chat.framing;
     const eye1 = framing?.blinkEyes?.[0] ?? [0.340, 0.225, 0.057, 0.021];
@@ -1612,10 +1612,10 @@ function ChatPerson({
 
       // 近景图位置：以旧方形构图为基准对齐人脸——旧图宽
       // min(122vw, 88svh)、顶边下移 7% 视口高，头发占图宽 50.1%、
-      // 左眼（观者右）在图内 (0.571, 0.399)；Angela 竖图头发占
+      // 左眼（观者右）在图内 (0.571, 0.399)；默认竖图头发占
       // 图宽 57.4%、左眼在 (0.537, 0.207)、高宽比 2368/1088。
       // 按 widthRatio 缩放并让眼睛落点重合，脸的大小位置与气泡
-      // 相对关系不变。素材高宽比走 framing.aspect（缺省 Angela
+      // 相对关系不变。素材高宽比走 framing.aspect（缺省默认竖图
       // 竖图）：接近方形的半身图（玛莲娜 1010×1177）按真实比例
       // 显示，绝不拉伸人物凑竖幅；图外区域由 shader 边缘延展
       // 渐糊补满。anchorShiftY 把眼睛锚点整体上下移（视口高

@@ -9,7 +9,7 @@
 // （接待会话、待处理轮次、已读幕次都在 localStorage），且外壳
 // 重载/杀进程后 sessionStorage 可能随 WebView 一起没，localStorage
 // 还在。键经 scopedStorageKey 按 pack 前缀 + 部署路径隔离，
-// westworld 与 malena 不串状态。
+// 不同世界不串状态。
 
 // 与 pack-ui 的 scopedStorageKey 同一规则（pack 前缀 + 部署路径
 // 隔离）；内联一份是为了让本模块可被 node 测试直接导入。

@@ -165,13 +165,13 @@ export function buildOptionsPrompt(state, seed, input = {}) {
     if (reception.impression && reception.impression !== '无') {
       bits.push(`接待者对他的印象：${reception.impression}`);
     }
-    lines.push('', '【接待进度】尚未登车。' + (bits.length ? bits.join('；') : '选择都还在形成中。'));
+    lines.push('', '【接待进度】尚未转场。' + (bits.length ? bits.join('；') : '选择都还在形成中。'));
     const dialogue = (Array.isArray(reception.history) ? reception.history : []).slice(-8);
     if (dialogue.length) {
       lines.push('', '【刚才的接待对话】');
-      const host = seed?.pack?.reception?.character ?? '';
+      const receptionist = seed?.pack?.reception?.character ?? '';
       for (const m of dialogue) {
-        lines.push(`${m.role === 'guest' ? playerName : host}：${String(m.text ?? '').slice(0, 600)}`);
+        lines.push(`${m.role === 'guest' ? playerName : receptionist}：${String(m.text ?? '').slice(0, 600)}`);
       }
     }
   } else if (input.narration) {

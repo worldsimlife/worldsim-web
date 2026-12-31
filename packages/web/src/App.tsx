@@ -240,7 +240,7 @@ function HomeView({ ui, packId, onStart, onPlay }: { ui: PackUi; packId: string;
   const journeys = home.data?.journeys ?? [];
   const saves = home.data?.saves ?? [];
   const latest = journeys[0];
-  const returningName = home.data?.angela?.guestName;
+  const returningName = home.data?.reception?.guestName;
   const hasArchive = journeys.length > 0 || saves.length > 0;
 
   return (
@@ -411,7 +411,7 @@ function HomeView({ ui, packId, onStart, onPlay }: { ui: PackUi; packId: string;
                     <span className="font-serif text-xl font-bold transition-colors group-hover:text-[var(--accent)]">
                       {j.guestName}
                       <span className="ml-3 text-sm font-normal text-[var(--dim)]">
-                        {ui.hatLabels ? `${j.hat === "white" ? ui.hatLabels.white : ui.hatLabels.black} · ` : ""}{j.identityLabel}
+                        {ui.hatLabels && j.hat ? `${j.hat === "white" ? ui.hatLabels.white : ui.hatLabels.black} · ` : ""}{j.identityLabel}
                       </span>
                     </span>
                     <span className="shrink-0 text-xs text-[var(--dim)]">{formatTime(j.updatedAt)}</span>
@@ -1990,7 +1990,7 @@ function WorldDrawer({
             <p className="font-serif text-lg font-bold">
               {journey.guestName}
               <span className="ml-3 text-sm font-normal text-[var(--dim)]">
-                {ui.hatLabels ? `${journey.hat === "white" ? ui.hatLabels.white : ui.hatLabels.black} · ` : ""}{journey.identityLabel}
+                {ui.hatLabels && journey.hat ? `${journey.hat === "white" ? ui.hatLabels.white : ui.hatLabels.black} · ` : ""}{journey.identityLabel}
               </span>
             </p>
             {/* 标签固定列、值统一左对齐：长值自然换行与短数值同一基线，

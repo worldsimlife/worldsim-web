@@ -13,7 +13,7 @@ const seed = {
   pack: {
     id: 'westworld',
     name: '西部世界',
-    reception: { character: 'Angela', initialScene: { location: 'Welcome Center', timeOfDay: 'morning', title: '接待大厅' } },
+    reception: { character: 'Angela', ritualChoices: ['hat', 'outfit', 'weapon'], initialScene: { location: 'Welcome Center', timeOfDay: 'morning', title: '接待大厅' } },
     theme: {},
   },
   settingPublic: '一座以西部小镇为舞台的乐园。',
@@ -848,7 +848,7 @@ test('chat: reception chat prompt knows the draft and the dialogue so far', () =
       impression: '这位客人在试探这个世界',
     },
   });
-  assert.ok(system.includes('尚未登车'));
+  assert.ok(system.includes('尚未转场'));
   assert.ok(user.includes('接待进度'));
   assert.ok(user.includes('黑帽'));
   assert.ok(user.includes('想看看自己能变成什么样'));

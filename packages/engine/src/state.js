@@ -33,9 +33,10 @@ export function createInitialState(seed, opts = {}) {
   for (const c of seed?.characters ?? []) {
     if (!c?.name) continue;
     characters[c.name] = {
-      // Non-looping characters (tier null in the archive: Ford, the Man in
-      // Black, the Guest...) keep tier null — they never enter the
-      // autonomy ladder, deviation or day-reset settlement.
+      // Characters with no tier in the archive keep tier null — they
+      // never enter the autonomy ladder, deviation or day-reset
+      // settlement. Packs that declare no ladder have no tiered
+      // characters at all.
       tier: normalizeTier(c.tier),
       deviation: 0,
       // Six-attribute tension ledger + guard (tension.js); excluded

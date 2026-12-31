@@ -1,5 +1,5 @@
 // UI action contract: the exact surface the shared React interface
-// (packages/web/src, reused from the Westworld space) calls. The Muse
+// (packages/web/src) calls. The Muse
 // space implements the same contract as typed actions over ctx.db /
 // ctx.inference; here it runs over node:sqlite + the llm package.
 // Visible layer only: everything derives from projectVisibleState +
@@ -35,6 +35,7 @@ export const SERVER_STRINGS = {
     presetUndeletable: '预设图不能删。',
     imageNotFound: '这张图找不到了。',
     sayReception: '说点什么——回答、追问，或者拒绝。',
+    noReceptionCharacter: '这个世界没有声明接待者。',
     receptionInterrupted: '话卡在半途，接待中断了。点「再说一次」对方会接着听。',
     noForkPoint: '这一幕没有留下分叉点。',
     saveNotFound: '这个存档已不在了。',
@@ -67,6 +68,7 @@ export const SERVER_STRINGS = {
     sceneFailed: 'That scene could not take shape. Please try again.',
     sceneFrozen: 'The world froze for a moment and that scene could not take shape. Please try again.',
     sayAction: 'Say what you want to do, or pick an action.',
+    noReceptionCharacter: 'This world declares no reception character.',
     journeyNotFound: 'That journey could not be found.',
     turnIdTaken: 'That scene number was already taken by another action.',
     cannotChat: 'You cannot talk with this person that way yet.',
@@ -161,13 +163,15 @@ function identityLabel(state, labels = FALLBACK_IDENTITY_LABELS, aliases = null)
 // money and reputation to start from. Reception choices freely mix:
 // chosen gear replaces same-kind template items, refused gear is
 // removed, new kinds are appended. The template never locks the guest.
-const ITEM_KEYS = ['左轮', '步枪', '霰弹', '手枪', '枪套', '猎刀', '怀表', '账本', '汇票', '通缉令', '手铐', '医药箱', '吗啡', '解剖笔记', '马'];
-const itemKey = (name) => ITEM_KEYS.find((k) => name.includes(k)) ?? null;
-const sameItem = (a, b) => {
-  const ka = itemKey(a); const kb = itemKey(b);
-  return (ka && ka === kb) || a.includes(b) || b.includes(a);
-};
-export function mergeGear(template, chosen, excluded) {
+// Same-kind gear replacement keys are pack configuration
+// (reception.gearKinds): which items count as the same kind of thing
+// is a fact about the world, not shared code.
+export function mergeGear(template, chosen, excluded, kinds = []) {
+  const itemKey = (name) => kinds.find((k) => name.includes(k)) ?? null;
+  const sameItem = (a, b) => {
+    const ka = itemKey(a); const kb = itemKey(b);
+    return (ka && ka === kb) || a.includes(b) || b.includes(a);
+  };
   let gear = (template ?? []).filter((g) => !(excluded ?? []).some((x) => sameItem(g, x)));
   for (const raw of chosen ?? []) {
     const item = String(raw).trim().slice(0, 40);
@@ -179,11 +183,14 @@ export function mergeGear(template, chosen, excluded) {
 }
 const splitOutfit = (text) => String(text ?? '').split(/[、，]/).map((x) => x.trim()).filter(Boolean);
 
-function normalizeDraft(raw) {
+function normalizeDraft(raw, { hatRitual = false } = {}) {
   const d = raw && typeof raw === 'object' ? raw : {};
   return {
     guestName: typeof d.guestName === 'string' ? d.guestName : '',
-    hat: d.hat === 'white' || d.hat === 'black' ? d.hat : null,
+    // The hat field exists only for packs that declare the hat ritual.
+    ...(hatRitual
+      ? { hat: d.hat === 'white' || d.hat === 'black' ? d.hat : null }
+      : {}),
     identity: typeof d.identity === 'string' && d.identity ? d.identity : null,
     outfit: typeof d.outfit === 'string' ? d.outfit : '',
     gear: Array.isArray(d.gear) ? d.gear.filter((x) => typeof x === 'string') : [],
@@ -200,19 +207,25 @@ function normalizeDraft(raw) {
 
 
 // Reception session state: the receptionist relationship plus, once the
-// guest steps into the close-up chat during reception, that chat's record
-// and promise ledger. Boarding carries all of it into the journey, so the
-// Angela of the Welcome Center, of the chat and of the train is one person.
-function normalizeSessionState(raw, legacyAngela) {
+// player steps into the close-up chat during reception, that chat's
+// record and promise ledger. Transition carries all of it into the
+// journey, so the receptionist of the reception scene, of the chat and
+// of the journey is one person. Stored sessions from before the rename
+// keep the ledger under `angela`; reads accept it, writes use
+// `receptionist`. Tier/deviation exist only for autonomy-tier packs —
+// a stored tier from a leaked default never tiers another world.
+function normalizeSessionState(raw, legacyReception, { autonomyTiers = false } = {}) {
   const st = raw && typeof raw === 'object' ? raw : {};
-  const a = st.angela && typeof st.angela === 'object' ? st.angela : {};
+  const a = (st.receptionist && typeof st.receptionist === 'object' ? st.receptionist : null)
+    ?? (st.angela && typeof st.angela === 'object' ? st.angela : {});
   return {
-    angela: {
-      affinity: Number(a.affinity ?? legacyAngela?.affinity ?? 0) || 0,
-      deviation: Number(a.deviation ?? legacyAngela?.deviation ?? 0) || 0,
-      tier: a.tier ?? legacyAngela?.tier ?? '脚本',
+    receptionist: {
+      affinity: Number(a.affinity ?? legacyReception?.affinity ?? 0) || 0,
+      deviation: autonomyTiers
+        ? (Number(a.deviation ?? legacyReception?.deviation ?? 0) || 0) : 0,
+      tier: autonomyTiers ? (a.tier ?? legacyReception?.tier ?? '脚本') : null,
       memories: Array.isArray(a.memories) ? a.memories.filter((x) => typeof x === 'string')
-        : (legacyAngela?.memories ?? []),
+        : (legacyReception?.memories ?? []),
       note: typeof a.note === 'string' ? a.note : '',
       dilemma: typeof a.dilemma === 'string' ? a.dilemma : '',
       tension: a.tension && typeof a.tension === 'object' ? a.tension : null,
@@ -237,7 +250,7 @@ function normalizeSessionState(raw, legacyAngela) {
 }
 
 // Tension-ledger account fields (engine tension.js) ride the
-// reception session like affinity/impression, and board with her.
+// reception session like affinity/impression, and transition with them.
 const TENSION_STATE_FIELDS = [
   'desire', 'restraint', 'pressure', 'defense', 'afterglow',
   'threshold', 'feeling', 'guard', 'tensionLedger', 'tensionDay',
@@ -331,13 +344,28 @@ export function createUiActions(deps) {
     return err;
   };
   const receptionCfg = () => seed()?.pack?.reception ?? {};
+  // Pack-declared mechanism switches (engine constants); fallbacks keep
+  // older engine stubs working without inventing a person or a ritual.
+  const hatRitual = () => (engine.hatRitualEnabled
+    ? engine.hatRitualEnabled(seed())
+    : (receptionCfg().ritualChoices ?? []).includes('hat'));
+  const autonomyTiers = () => (engine.autonomyTiersEnabled
+    ? engine.autonomyTiersEnabled(seed())
+    : (seed()?.characters ?? []).some((c) => c?.tier));
+  const receptionName = () => {
+    const name = receptionCfg().character;
+    return typeof name === 'string' && name.trim() ? name : null;
+  };
+  const legacyOf = (holder) => holder?.legacyReception ?? holder?.legacyAngela;
+  const normalizeSession = (raw, holder) => normalizeSessionState(
+    raw, legacyOf(holder), { autonomyTiers: autonomyTiers() });
   const identityLabels = () => receptionCfg().identityLabels ?? FALLBACK_IDENTITY_LABELS;
   const identityAliases = () => receptionCfg().identityAliases ?? null;
   const canonIdentity = (identity) => canonicalIdentity(identity, identityAliases());
   // Every draft entering or leaving reception settles its identity to
   // the canonical id, so an alias never reaches a prompt or a save.
   const draftOf = (raw) => {
-    const draft = normalizeDraft(raw);
+    const draft = normalizeDraft(raw, { hatRitual: hatRitual() });
     draft.identity = canonIdentity(draft.identity);
     return draft;
   };
@@ -359,7 +387,7 @@ export function createUiActions(deps) {
   }
 
   // A journey-shaped state for the reception scene, so the chat engine
-  // (prompt + settlement gates) works unchanged before boarding. Only the
+  // (prompt + settlement gates) works unchanged before transition. Only the
   // receptionist's ledgers are real here; the rest is initial state.
   function receptionChatState(sessionState, draft, character) {
     const cfg = receptionCfg();
@@ -375,20 +403,22 @@ export function createUiActions(deps) {
       sceneTitle: '',
     });
     state.packId = state.packId || packId;
-    if (draft.hat) state.player.hat = draft.hat;
+    if (draft.hat && hatRitual()) state.player.hat = draft.hat;
     state.desireThreads = draft.desireThreads.map((text) => ({ text, status: 'active' }));
     const c = state.characters[character];
     if (c) {
-      c.affinity = Math.round(sessionState.angela.affinity ?? 0) + 0;
-      c.deviation = Math.round(sessionState.angela.deviation ?? 0) + 0;
-      if (sessionState.angela.tier) c.tier = sessionState.angela.tier;
-      c.note = sessionState.angela.note ?? '';
-      c.dilemma = sessionState.angela.dilemma ?? '';
-      applyTensionFields(c, sessionState.angela.tension);
+      c.affinity = Math.round(sessionState.receptionist.affinity ?? 0) + 0;
+      if (autonomyTiers()) {
+        c.deviation = Math.round(sessionState.receptionist.deviation ?? 0) + 0;
+        if (sessionState.receptionist.tier) c.tier = sessionState.receptionist.tier;
+      }
+      c.note = sessionState.receptionist.note ?? '';
+      c.dilemma = sessionState.receptionist.dilemma ?? '';
+      applyTensionFields(c, sessionState.receptionist.tension);
       c.present = true;
     }
     state.present = [character];
-    state.memories = sessionState.angela.memories.map((text) => ({
+    state.memories = sessionState.receptionist.memories.map((text) => ({
       turn: 0, text, characters: [character],
     }));
     state.promises = structuredClone(sessionState.promises ?? []);
@@ -399,13 +429,13 @@ export function createUiActions(deps) {
 
   function persistReceptionChat(sessionState, state, character) {
     const c = state.characters[character] ?? {};
-    sessionState.angela.affinity = Math.round(c.affinity ?? 0) + 0;
-    sessionState.angela.deviation = Math.round(c.deviation ?? 0) + 0;
-    if (c.tier) sessionState.angela.tier = c.tier;
-    sessionState.angela.note = c.note ?? '';
-    sessionState.angela.dilemma = c.dilemma ?? '';
-    sessionState.angela.tension = tensionFieldsOf(c);
-    sessionState.angela.memories = (state.memories ?? []).map((m) => m.text);
+    sessionState.receptionist.affinity = Math.round(c.affinity ?? 0) + 0;
+    if (autonomyTiers()) sessionState.receptionist.deviation = Math.round(c.deviation ?? 0) + 0;
+    if (c.tier) sessionState.receptionist.tier = c.tier;
+    sessionState.receptionist.note = c.note ?? '';
+    sessionState.receptionist.dilemma = c.dilemma ?? '';
+    sessionState.receptionist.tension = tensionFieldsOf(c);
+    sessionState.receptionist.memories = (state.memories ?? []).map((m) => m.text);
     sessionState.promises = state.promises ?? [];
     sessionState.chat = state.chat?.[character] ?? null;
     if (Number.isFinite(state.chatSeq)) sessionState.chatSeq = state.chatSeq;
@@ -564,7 +594,7 @@ export function createUiActions(deps) {
           attitude: c.attitude,
           affinity: c.affinity,
           // Non-looping characters (no tier in the archive) show no autonomy line.
-          autonomy: seedChar?.tier
+          autonomy: autonomyTiers() && seedChar?.tier
             ? { tier: c.tier, deviation: c.deviation }
             : null,
           tension: c.tension ?? null,
@@ -604,7 +634,7 @@ export function createUiActions(deps) {
       journey: {
         id: row.id,
         guestName: playerName,
-        hat: state.player?.hat === 'black' ? 'black' : 'white',
+        hat: hatRitual() ? (state.player?.hat === 'black' ? 'black' : 'white') : null,
         identityLabel: identityLabel(state, identityLabels(), identityAliases()),
         day: state.day ?? 1,
         phase: phaseLabel(state.timeOfDay),
@@ -647,16 +677,17 @@ export function createUiActions(deps) {
     const s = seed();
     const interlocks = engine.dueInterlocks(state, s);
     const messages = engine.buildPrompt(state, s, action);
-    let settlement = await complete(messages, engine.SETTLEMENT_SCHEMA);
+    let settlement = await complete(messages,
+      engine.settlementSchema ? engine.settlementSchema(s) : engine.SETTLEMENT_SCHEMA);
     if (!settlement || typeof settlement.narration !== 'string') {
       throw fail('sceneFailed');
     }
     // Hard-error gates (stop-chain / pressure ledger / companion vanishing):
     // one local repair rewrite, settlement fields otherwise preserved.
-    const receptionName = s?.pack?.reception?.character;
+    const companionName = receptionName();
     const companions =
-      state.phase === 'journey' && receptionName && (state.present ?? []).includes(receptionName)
-        ? [receptionName]
+      state.phase === 'journey' && companionName && (state.present ?? []).includes(companionName)
+        ? [companionName]
         : [];
     const violations = engine.settlementViolations(state, settlement, {
       seed: s, playerAction: action, companions,
@@ -676,7 +707,8 @@ export function createUiActions(deps) {
           '先修正关键人物的裁定，再一体重写叙事；叙事以肯定陈述推进，停在自然落点。',
         ].join('\n\n'),
       };
-      const rewritten = await complete(repair, engine.SETTLEMENT_SCHEMA);
+      const rewritten = await complete(repair,
+        engine.settlementSchema ? engine.settlementSchema(s) : engine.SETTLEMENT_SCHEMA);
       if (!rewritten || typeof rewritten.narration !== 'string') {
         throw fail('sceneFailed');
       }
@@ -1171,6 +1203,43 @@ function nowText(now, timezone, language) {
     return Number.isFinite(n) && n > 0 ? Math.min(n, max) : dflt;
   };
 
+  // Prologue: the reception dialogue verbatim, sent by the client at
+  // transition (startJourney prologueMessages) and stored on the
+  // journey row. The chronicle reads it as the chapter before day 1
+  // (day 0); it is not a scene — never counted in totals, never
+  // forkable. Journeys started before this existed have none and show
+  // no chapter. Roles are 'receptionist'/'guest'; stored prologues
+  // from before the rename carry 'angela' and normalize on read.
+  function sanitizePrologueMessages(input) {
+    if (!Array.isArray(input)) return null;
+    const messages = [];
+    for (const m of input.slice(0, 500)) {
+      if (!m || (m.role !== 'receptionist' && m.role !== 'angela' && m.role !== 'guest')) continue;
+      const text = typeof m.text === 'string' ? m.text.slice(0, 8000) : '';
+      if (!text.trim()) continue;
+      messages.push({ role: m.role === 'guest' ? 'guest' : 'receptionist', text });
+    }
+    return messages.length ? messages : null;
+  }
+
+  function prologueOf(journeyId) {
+    const row = db
+      .prepare('SELECT player_name, prologue_json FROM journeys WHERE id = ?')
+      .get(journeyId);
+    if (!row?.prologue_json) return null;
+    let messages = null;
+    try { messages = sanitizePrologueMessages(JSON.parse(row.prologue_json)); } catch { /* keep null */ }
+    if (!messages) return null;
+    const speakerName = deps.loadTheme?.(packId)?.ui?.reception?.speakerName
+      ?? receptionName()
+      ?? '';
+    return {
+      messages,
+      receptionName: speakerName,
+      playerName: row.player_name ?? 'Guest',
+    };
+  }
+
   function chronicleMeta(journeyId) {
     const total = db
       .prepare('SELECT COUNT(*) AS n FROM turns WHERE journey_id = ?')
@@ -1199,10 +1268,16 @@ function nowText(now, timezone, language) {
       if (Number.isFinite(args.aroundIdx)) {
         centre = args.aroundIdx;
       } else if (Number.isFinite(args.day)) {
-        const first = db
-          .prepare('SELECT MIN(turn_no) AS idx FROM turns WHERE journey_id = ? AND day = ?')
-          .get(journeyId, args.day);
-        centre = first?.idx ?? null;
+        // Day 0 is the prologue chapter: land on the first scene, the
+        // prologue rides along with that batch (see below).
+        if (args.day === 0) {
+          centre = 0;
+        } else {
+          const first = db
+            .prepare('SELECT MIN(turn_no) AS idx FROM turns WHERE journey_id = ? AND day = ?')
+            .get(journeyId, args.day);
+          centre = first?.idx ?? null;
+        }
       }
       if (centre === null) {
         rows = db
@@ -1249,6 +1324,7 @@ function nowText(now, timezone, language) {
         .get(journeyId, firstIdx - 1);
       if (p) prev = { day: p.day ?? 1, phase: phaseLabel(p.time_of_day) };
     }
+    const prologue = prologueOf(journeyId);
     return {
       turns: rows.map((t) => turnView(t, {
         still: stillIds.has(t.turn_no) ? { id: stillIds.get(t.turn_no) } : null,
@@ -1259,6 +1335,10 @@ function nowText(now, timezone, language) {
       prev,
       hasEarlier: firstIdx !== null && firstIdx > 0,
       hasLater: lastIdx !== null && lastIdx < total - 1,
+      hasPrologue: !!prologue,
+      // The prologue text itself only travels with a batch that reaches
+      // the first scene; the client renders it once, at the window head.
+      prologue: firstIdx === 0 ? prologue : null,
     };
   }
 
@@ -1316,21 +1396,42 @@ function nowText(now, timezone, language) {
       params.push(query, phaseHours[0], phaseHours[1]);
     }
     const where = `journey_id = ? AND (${clauses.join(' OR ')})`;
-    const total = db.prepare(`SELECT COUNT(*) AS n FROM turns WHERE ${where}`).get(...params).n;
-    const rows = db
+    const sceneTotal = db.prepare(`SELECT COUNT(*) AS n FROM turns WHERE ${where}`).get(...params).n;
+    // The prologue is searchable too: one hit (idx -1, day 0) ahead of
+    // the scenes, snippeted from the first matching line.
+    const prologue = prologueOf(journeyId);
+    const prologueLine = prologue?.messages.find(
+      (m) => m.text.toLowerCase().includes(query.toLowerCase()),
+    );
+    const prologueHit = prologueLine ? {
+      id: 'prologue',
+      idx: -1,
+      day: 0,
+      phase: '',
+      location: '',
+      sceneTitle: '',
+      snippet: snippetAround([prologueLine.text], query),
+    } : null;
+    const total = sceneTotal + (prologueHit ? 1 : 0);
+    const sceneOffset = prologueHit ? Math.max(0, offset - 1) : offset;
+    const sceneLimit = prologueHit && offset === 0 ? Math.max(0, limit - 1) : limit;
+    const rows = sceneLimit > 0 ? db
       .prepare(`SELECT id, turn_no, action, narration, day, time_of_day, scene_title, location FROM turns WHERE ${where} ORDER BY turn_no ASC LIMIT ? OFFSET ?`)
-      .all(...params, limit, offset);
+      .all(...params, sceneLimit, sceneOffset) : [];
     return {
       total,
-      hits: rows.map((row) => ({
-        id: row.id,
-        idx: row.turn_no,
-        day: row.day ?? 1,
-        phase: phaseLabel(row.time_of_day),
-        location: row.location ?? '',
-        sceneTitle: row.scene_title ?? '',
-        snippet: snippetAround([row.narration, row.action, row.scene_title, row.location], query),
-      })),
+      hits: [
+        ...(prologueHit && offset === 0 ? [prologueHit] : []),
+        ...rows.map((row) => ({
+          id: row.id,
+          idx: row.turn_no,
+          day: row.day ?? 1,
+          phase: phaseLabel(row.time_of_day),
+          location: row.location ?? '',
+          sceneTitle: row.scene_title ?? '',
+          snippet: snippetAround([row.narration, row.action, row.scene_title, row.location], query),
+        })),
+      ],
     };
   }
 
@@ -1348,7 +1449,7 @@ function nowText(now, timezone, language) {
           return {
             id: row.id,
             guestName: state.player?.name ?? row.player_name ?? 'Guest',
-            hat: state.player?.hat === 'black' ? 'black' : 'white',
+            hat: hatRitual() ? (state.player?.hat === 'black' ? 'black' : 'white') : null,
             identityLabel: identityLabel(state, identityLabels(), identityAliases()),
             day: state.day ?? 1,
             phase: phaseLabel(state.timeOfDay),
@@ -1378,7 +1479,7 @@ function nowText(now, timezone, language) {
         packUi: deps.loadTheme?.(packId)?.ui ?? null,
         journeys,
         saves,
-        angela: { guestName: journeys[0]?.guestName && journeys[0].guestName !== 'Guest' ? journeys[0].guestName : null },
+        reception: { guestName: journeys[0]?.guestName && journeys[0].guestName !== 'Guest' ? journeys[0].guestName : null },
         upstream: {
           sourceUrl: 'https://github.com/worldsimlife/worldsim',
           version: '0.36.0',
@@ -1391,48 +1492,51 @@ function nowText(now, timezone, language) {
       const message = String(args.message ?? '').trim();
       if (!message) throw fail('sayReception');
       const session = receptionSessionRow(args.sessionId);
-      const sessionState = normalizeSessionState(
-        session?.state_json ? JSON.parse(session.state_json) : null,
-        args.legacyAngela,
-      );
+      const sessionState = normalizeSession(
+        session?.state_json ? JSON.parse(session.state_json) : null, args);
       if (args.turnId && sessionState.results?.[args.turnId]) {
         return sessionState.results[args.turnId];
       }
       const draft = draftOf(args.draft);
-      const receptionName = receptionCfg().character ?? 'Angela';
+      const name = receptionName();
+      if (!name) throw fail('noReceptionCharacter');
       const messages = engine.buildReceptionPrompt(seed(), {
         message,
         history: Array.isArray(args.history) ? args.history : [],
         draft,
         turnCount: args.turnCount ?? 0,
-        // A close-up chat held during reception echoes back here: she
-        // remembers what was said up close, and the promises made there.
-        angela: {
-          ...sessionState.angela,
+        // A close-up chat held during reception echoes back here: the
+        // receptionist remembers what was said up close, and the
+        // promises made there.
+        receptionist: {
+          ...sessionState.receptionist,
           promises: (sessionState.promises ?? []).filter((x) => x.status === 'open'),
           chatLines: chatLinesOf(
-            sessionState.chat, receptionName, draft.guestName || 'Guest'),
+            sessionState.chat, name, draft.guestName || 'Guest'),
         },
       });
-      const out = await complete(messages, engine.RECEPTION_SCHEMA);
+      const out = await complete(messages,
+        engine.receptionSchema ? engine.receptionSchema(seed()) : engine.RECEPTION_SCHEMA);
       if (!out || typeof out.reply !== 'string' || !out.reply.trim()) {
         throw fail('receptionInterrupted');
       }
-      const upd = out.angelaUpdate ?? {};
+      const upd = out.receptionistUpdate ?? out.angelaUpdate ?? {};
       // Integer scales: round at accumulation so fractional model deltas
       // never grow float tails (好感 0.17000000000000004) in UI/prompts.
-      sessionState.angela.affinity = Math.round(
-        sessionState.angela.affinity + (Number(upd.affinityDelta) || 0)) + 0;
-      sessionState.angela.deviation = Math.round(Math.max(
-        0, sessionState.angela.deviation + (Number(upd.deviationDelta) || 0))) + 0;
+      sessionState.receptionist.affinity = Math.round(
+        sessionState.receptionist.affinity + (Number(upd.affinityDelta) || 0)) + 0;
+      if (autonomyTiers()) {
+        sessionState.receptionist.deviation = Math.round(Math.max(
+          0, sessionState.receptionist.deviation + (Number(upd.deviationDelta) || 0))) + 0;
+      }
       if (typeof upd.memoryNote === 'string' && upd.memoryNote.trim()) {
-        sessionState.angela.memories.push(upd.memoryNote.trim());
+        sessionState.receptionist.memories.push(upd.memoryNote.trim());
       }
       const sessionId = session?.id ?? randomUUID();
       // These choices were written with the reception chat echoed in;
       // only chat after this seq makes them stale at presentation.
       sessionState.choicesChatSeq = engine.chatSeqOf
-        ? engine.chatSeqOf(receptionChatState(sessionState, draft, receptionName))
+        ? engine.chatSeqOf(receptionChatState(sessionState, draft, name))
         : sessionState.choicesChatSeq;
       const result = {
         reply: out.reply,
@@ -1466,73 +1570,82 @@ function nowText(now, timezone, language) {
       const templates = cfg.identityTemplates ?? {};
       const template = templates[identity] ?? null;
       const label = template?.label ?? identityLabels()[identity] ?? identity;
-      const hat = args.hat === 'black' ? 'black' : 'white';
+      // The hat ritual (choice, outfit piece, reputation swing) exists
+      // only for packs that declare it in reception.ritualChoices.
+      const ritual = hatRitual();
+      const hat = ritual ? (args.hat === 'black' ? 'black' : 'white') : null;
       const outfitText = args.outfit ? String(args.outfit) : (template?.outfit ?? '');
       const outfit = splitOutfit(outfitText);
-      if (!outfitText.includes('帽') && !/\bhat\b/i.test(outfitText)) {
+      if (ritual && !outfitText.includes('帽') && !/\bhat\b/i.test(outfitText)) {
         outfit.unshift(hat === 'black' ? S().hatBlack : S().hatWhite);
       }
       const state = engine.createInitialState(s, {
         playerName: guestName,
         identity: label,
         outfit,
-        inventory: mergeGear(template?.gear, Array.isArray(args.gear) ? args.gear : [], args.gearExcluded),
+        inventory: mergeGear(template?.gear, Array.isArray(args.gear) ? args.gear : [],
+          args.gearExcluded, cfg.gearKinds ?? []),
         money: template?.money,
-        reputation: template ? template.reputation + (hat === 'white' ? 5 : -5) : undefined,
+        reputation: template
+          ? template.reputation + (ritual ? (hat === 'white' ? 5 : -5) : 0)
+          : undefined,
         phase: 'journey',
         location: transition.location ?? cfg.initialScene ?? '',
         sceneTitle: transition.sceneTitle ?? '',
         timeOfDay: transition.timeOfDay ?? '清晨',
       });
       state.packId = state.packId || packId;
-      state.player.hat = hat;
+      if (ritual) state.player.hat = hat;
       state.player.identityLabel = label;
       state.desireThreads = (Array.isArray(args.desireThreads) ? args.desireThreads : [])
         .filter((t) => typeof t === 'string' && t.trim())
         .map((text) => ({ text, status: 'active' }));
 
       // Carry the reception relationship into the journey — including a
-      // close-up chat held in the Welcome Center: its history, promises,
-      // impression and memories board the train with her.
-      let angela = null;
+      // close-up chat held during reception: its history, promises,
+      // impression and memories transition with the receptionist.
+      let ledger = null;
       let receptionChat = null;
       let receptionPromises = [];
       let receptionChatSeq = null;
       if (args.receptionSessionId) {
         const session = receptionSessionRow(args.receptionSessionId);
         if (session?.state_json) {
-          const sessionState = normalizeSessionState(JSON.parse(session.state_json));
-          angela = sessionState.angela;
+          const sessionState = normalizeSession(JSON.parse(session.state_json), null);
+          ledger = sessionState.receptionist;
           receptionChat = sessionState.chat;
           receptionPromises = sessionState.promises;
           receptionChatSeq = sessionState.chatSeq ?? null;
         }
       }
-      if (!angela && (args.angelaAffinity != null || args.receptionMemories?.length)) {
-        angela = {
-          affinity: args.angelaAffinity ?? 0,
-          deviation: args.angelaDeviation ?? 0,
-          tier: args.angelaTier ?? '脚本',
+      const legacyAffinity = args.receptionistAffinity ?? args.angelaAffinity;
+      if (!ledger && (legacyAffinity != null || args.receptionMemories?.length)) {
+        ledger = {
+          affinity: legacyAffinity ?? 0,
+          deviation: args.receptionistDeviation ?? args.angelaDeviation ?? 0,
+          tier: args.receptionistTier ?? args.angelaTier ?? null,
           memories: args.receptionMemories ?? [],
         };
       }
-      const receptionName = s?.pack?.reception?.character;
-      if (angela && receptionName && state.characters[receptionName]) {
-        const c = state.characters[receptionName];
-        c.affinity = Math.round(angela.affinity ?? 0) + 0;
-        c.deviation = Math.round(angela.deviation ?? 0) + 0;
-        if (angela.tier) c.tier = angela.tier;
-        if (angela.note) c.note = angela.note;
-        if (angela.dilemma) c.dilemma = angela.dilemma;
-        applyTensionFields(c, angela.tension);
-        for (const text of angela.memories ?? []) {
-          state.memories.push({ turn: 0, text, characters: [receptionName] });
+      const name = receptionName();
+      if (ledger && name && state.characters[name]) {
+        const c = state.characters[name];
+        c.affinity = Math.round(ledger.affinity ?? 0) + 0;
+        if (autonomyTiers()) {
+          c.deviation = Math.round(ledger.deviation ?? 0) + 0;
+          if (ledger.tier) c.tier = ledger.tier;
+        }
+        if (ledger.note) c.note = ledger.note;
+        if (ledger.dilemma) c.dilemma = ledger.dilemma;
+        applyTensionFields(c, ledger.tension);
+        for (const text of ledger.memories ?? []) {
+          state.memories.push({ turn: 0, text, characters: [name] });
         }
       }
-      if (receptionName && receptionChat?.messages?.length) {
-        state.chat = { [receptionName]: structuredClone(receptionChat) };
+      if (name && receptionChat?.messages?.length) {
+        state.chat = { [name]: structuredClone(receptionChat) };
       }
-      // The chat seq counter boards too: reception messages carry
+      // The chat seq counter transitions too: reception messages carry
       // seqs from it, and a counter reset below them would leave
       // the options watermark permanently behind (stale forever).
       if (Number.isFinite(receptionChatSeq)) {
@@ -1550,14 +1663,19 @@ function nowText(now, timezone, language) {
 
       const { settlement, newState } = await runSettlement(
         state, transition.action ?? S().enterWorld, null);
-      // The boarding scene is turn 0; later advances count from 1.
+      // The transition scene is turn 0; later advances count from 1.
       newState.turn = 0;
       const id = randomUUID();
       const ts = now();
+      // The reception dialogue verbatim transitions too, as the chronicle's
+      // prologue chapter; the close-up chat keeps its own record and
+      // is not folded in here.
+      const prologueMessages = sanitizePrologueMessages(args.prologueMessages);
       db.prepare(
-        `INSERT INTO journeys (id, pack_id, player_name, phase, state_json, created_at, updated_at)
-         VALUES (?, ?, ?, 'journey', ?, ?, ?)`,
-      ).run(id, packId, guestName, JSON.stringify(newState), ts, ts);
+        `INSERT INTO journeys (id, pack_id, player_name, phase, state_json, prologue_json, created_at, updated_at)
+         VALUES (?, ?, ?, 'journey', ?, ?, ?, ?)`,
+      ).run(id, packId, guestName, JSON.stringify(newState),
+        prologueMessages ? JSON.stringify(prologueMessages) : null, ts, ts);
       insertTurn(id, 0, null, '', settlement, newState);
       if (args.receptionSessionId) {
         db.prepare(
@@ -1653,9 +1771,10 @@ function nowText(now, timezone, language) {
       db.exec('BEGIN');
       try {
         db.prepare(
-          `INSERT INTO journeys (id, pack_id, player_name, phase, state_json, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        ).run(id, packId, state.player?.name ?? null, state.phase ?? 'journey', stateJson, ts, ts);
+          `INSERT INTO journeys (id, pack_id, player_name, phase, state_json, prologue_json, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(id, packId, state.player?.name ?? null, state.phase ?? 'journey', stateJson,
+          row.prologue_json ?? null, ts, ts);
         // Copy the chronicle up to the fork turn inside the database;
         // snapshots ride along so the fork can fork again.
         db.prepare(
@@ -1694,10 +1813,14 @@ function nowText(now, timezone, language) {
       const state = JSON.parse(save.state_json);
       const id = randomUUID();
       const ts = now();
+      const sourcePrologue = db
+        .prepare('SELECT prologue_json FROM journeys WHERE id = ?')
+        .get(save.journey_id)?.prologue_json ?? null;
       db.prepare(
-        `INSERT INTO journeys (id, pack_id, player_name, phase, state_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      ).run(id, packId, state.player?.name ?? null, state.phase ?? 'journey', save.state_json, ts, ts);
+        `INSERT INTO journeys (id, pack_id, player_name, phase, state_json, prologue_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(id, packId, state.player?.name ?? null, state.phase ?? 'journey', save.state_json,
+        sourcePrologue, ts, ts);
       const turns = db
         .prepare('SELECT * FROM turns WHERE journey_id = ? AND turn_no <= ? ORDER BY turn_no ASC')
         .all(save.journey_id, save.turn_no);
@@ -1733,19 +1856,17 @@ function nowText(now, timezone, language) {
       if (engine.isChatExcluded?.(seed(), character)) {
         throw fail('cannotChat');
       }
-      // Reception chat: before boarding there is no journey yet — the
+      // Reception chat: before transition there is no journey yet — the
       // chat binds to the reception session instead, and everything it
       // settles (history, promises, impression, memories) carries into
-      // the journey at boarding. Only the receptionist is here to talk to.
+      // the journey at transition. Only the receptionist is here to talk to.
       if (args.reception) {
         if (character !== (receptionCfg().character ?? character)) {
           throw fail('notYetMet');
         }
         const session = receptionSessionRow(args.reception.sessionId);
-        const sessionState = normalizeSessionState(
-          session?.state_json ? JSON.parse(session.state_json) : null,
-          args.reception.legacyAngela,
-        );
+        const sessionState = normalizeSession(
+          session?.state_json ? JSON.parse(session.state_json) : null, args.reception);
         const sessionId = session?.id ?? randomUUID();
         const draft = draftOf(args.reception.draft);
         const state = receptionChatState(sessionState, draft, character);
@@ -1779,7 +1900,8 @@ function nowText(now, timezone, language) {
             impression: args.reception.impression ?? '',
           },
         });
-        const out = await complete(messages, engine.CHAT_SCHEMA);
+        const out = await complete(messages,
+          engine.chatSchema ? engine.chatSchema(seed()) : engine.CHAT_SCHEMA);
         const result = engine.applyChatSettlement(state, character, out, {
           kind: 'opening', seed: seed(), replyId: randomUUID(), at: nowDate.toISOString(),
           phaseLabel: scene.phase, storyMark, sessionTag: sessionId,
@@ -1838,7 +1960,8 @@ function nowText(now, timezone, language) {
         storyAdvanced: mark !== null && storyMark > mark,
         lastEncounter: lastEncounter(args.journeyId, state, character),
       });
-      const out = await complete(messages, engine.CHAT_SCHEMA);
+      const out = await complete(messages,
+          engine.chatSchema ? engine.chatSchema(seed()) : engine.CHAT_SCHEMA);
       const result = engine.applyChatSettlement(state, character, out, {
         kind: 'opening', seed: seed(), replyId: randomUUID(), at: now.toISOString(),
         phaseLabel: scene.phase, storyMark,
@@ -1862,10 +1985,8 @@ function nowText(now, timezone, language) {
         }
         const runReception = async () => {
           const session = receptionSessionRow(args.reception.sessionId);
-          const sessionState = normalizeSessionState(
-            session?.state_json ? JSON.parse(session.state_json) : null,
-            args.reception.legacyAngela,
-          );
+          const sessionState = normalizeSession(
+          session?.state_json ? JSON.parse(session.state_json) : null, args.reception);
           const sessionId = session?.id ?? randomUUID();
           const draft = draftOf(args.reception.draft);
           const state = receptionChatState(sessionState, draft, character);
@@ -1980,7 +2101,8 @@ function nowText(now, timezone, language) {
         });
         let out;
         try {
-          out = await complete(messages, engine.CHAT_TURN_SCHEMA);
+          out = await complete(messages,
+            engine.chatTurnSchema ? engine.chatTurnSchema(seed()) : engine.CHAT_TURN_SCHEMA);
         } catch (err) {
           throw Object.assign(new Error(userFacingError(err, language())), { userFacing: true });
         }
@@ -2085,7 +2207,8 @@ function nowText(now, timezone, language) {
         });
         let out;
         try {
-          out = await complete(messages, engine.CHAT_TURN_SCHEMA);
+          out = await complete(messages,
+            engine.chatTurnSchema ? engine.chatTurnSchema(seed()) : engine.CHAT_TURN_SCHEMA);
         } catch (err) {
           throw Object.assign(new Error(userFacingError(err, language())), { userFacing: true });
         }
@@ -2141,15 +2264,13 @@ function nowText(now, timezone, language) {
         return { refreshed: false, choices: [] };
       }
       if (args.reception) {
-        const character = receptionCfg().character ?? 'Angela';
+        const character = receptionName();
         const session = receptionSessionRow(args.reception.sessionId);
         const current = (Array.isArray(args.reception.choices) ? args.reception.choices : [])
           .filter((c) => typeof c === 'string');
-        if (!session) return { refreshed: false, choices: current };
-        const sessionState = normalizeSessionState(
-          session.state_json ? JSON.parse(session.state_json) : null,
-          args.reception.legacyAngela,
-        );
+        if (!character || !session) return { refreshed: false, choices: current };
+        const sessionState = normalizeSession(
+          session.state_json ? JSON.parse(session.state_json) : null, args.reception);
         const draft = draftOf(args.reception.draft);
         const state = receptionChatState(sessionState, draft, character);
         const mark = Number.isFinite(sessionState.choicesChatSeq)
@@ -2178,8 +2299,8 @@ function nowText(now, timezone, language) {
             // Re-read: a reception turn or newer refresh may have
             // landed while generating; never overwrite fresher state.
             const rowNow = receptionSessionRow(session.id);
-            const stateNow = normalizeSessionState(
-              rowNow?.state_json ? JSON.parse(rowNow.state_json) : null);
+            const stateNow = normalizeSession(
+              rowNow?.state_json ? JSON.parse(rowNow.state_json) : null, null);
             if (Number.isFinite(stateNow.choicesChatSeq)
                 && stateNow.choicesChatSeq >= coveredSeq) {
               return { refreshed: false, choices: current };

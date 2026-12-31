@@ -339,7 +339,8 @@ export async function createApp(options = {}) {
         const interlocks =
           typeof eng.dueInterlocks === 'function' ? eng.dueInterlocks(state, seed) : undefined;
         const messages = eng.buildPrompt(state, seed, action);
-        let settlement = unwrapSettlement(await model.complete(messages, eng.SETTLEMENT_SCHEMA));
+        const schema = eng.settlementSchema ? eng.settlementSchema(seed) : eng.SETTLEMENT_SCHEMA;
+        let settlement = unwrapSettlement(await model.complete(messages, schema));
         if (settlement && typeof eng.settlementViolations === 'function') {
           const violations = eng.settlementViolations(state, settlement, {
             seed, playerAction: action, companions: [],
@@ -356,7 +357,7 @@ export async function createApp(options = {}) {
                 `【玩家行动】「${action}」`,
                 `【原叙事】\n${settlement.narration ?? ''}`,
               ].join('\n\n'),
-            }, eng.SETTLEMENT_SCHEMA));
+            }, schema));
             const remaining = eng.settlementViolations(state, rewritten, {
               seed, playerAction: action, companions: [],
             });
@@ -470,8 +471,18 @@ export async function createApp(options = {}) {
       .prepare('SELECT * FROM turns WHERE journey_id = ? ORDER BY turn_no ASC')
       .all(journeyId)
       .map(turnView);
-    // Group into day chapters for the chronicle page.
+    // Group into day chapters for the chronicle page. The reception
+    // dialogue, when the journey carries one, is the prologue chapter
+    // (day 0) ahead of day 1; it holds messages, not scenes.
+    let prologue = null;
+    if (row.prologue_json) {
+      try {
+        const parsed = JSON.parse(row.prologue_json);
+        if (Array.isArray(parsed) && parsed.length) prologue = parsed;
+      } catch { /* keep null */ }
+    }
     const chapters = [];
+    if (prologue) chapters.push({ day: 0, turns: [], prologue });
     for (const turn of turns) {
       const day = turn.day ?? 1;
       let chapter = chapters[chapters.length - 1];
@@ -481,7 +492,7 @@ export async function createApp(options = {}) {
       }
       chapter.turns.push(turn);
     }
-    return { journeyId, packId: row.pack_id, chapters, turns };
+    return { journeyId, packId: row.pack_id, chapters, turns, prologue, hasPrologue: !!prologue };
   }
 
   function handleCreateSave(journeyId, body) {

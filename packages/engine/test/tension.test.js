@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createInitialState, buildPrompt, applySettlement, applyChatSettlement,
-  buildChatPrompt, projectVisibleState, advanceDay, tensionView,
+  buildChatPrompt, projectVisibleState, advanceDay, tensionView, guardStageWord,
 } from '../index.js';
 
 const seed = {
@@ -154,6 +154,58 @@ test('prompt injection: present numbers only on the main stage', () => {
   assert.match(user, /Parn渴望 32/);
   assert.doesNotMatch(user, /渴望 99/);
   assert.match(system, /guardShift 只报本幕与玩家当面互动的人/);
+});
+
+test('relationship pacing anchors ride main, chat and opening prompts', () => {
+  const s = journey();
+  const main = buildPrompt(s, seed, '看看帕恩');
+  // Structured magnitude table (prompt guidance, no code cap): seven
+  // lines, each single-event / per-day / endpoint criterion.
+  assert.match(main.system, /报数 量级（单次事件 \/ 一天总量 \/ 端点与极端含义）/);
+  assert.match(main.system, /渴望（快变量）.*一天单向涨落寻常 5〜12，强烈的一天 15〜25/);
+  assert.match(main.system, /必须现在、不计代价也要立刻行动/);
+  assert.match(main.system, /自我调节：.*一天松动或收紧寻常 3〜8/);
+  assert.match(main.system, /压力（快变量）.*只剩应激/);
+  assert.match(main.system, /防御完整度（慢变量）.*掉 10 是结构大损/);
+  assert.match(main.system, /戒备（关系层，慢变量）.*一天下降寻常 3〜5，整天经历具体的事 6〜10/);
+  assert.match(main.system, /随时准备反击或离开/);
+  assert.match(main.system, /好感（关系层，慢变量）.*为他改计划、改命都愿意/);
+  assert.match(main.system, /余韵与忍耐极限不报数/);
+  assert.match(main.system, /这是量级参考不是硬上限，报多少由你按这个人、这一天的事自己判/);
+  // Old three-line wording is gone; stage bands live only in the table.
+  assert.doesNotMatch(main.system, /guardShift 与 affinityDelta 是关系层的慢变量/);
+  assert.doesNotMatch(main.system, /约 8 点以内是寻常节奏/);
+  assert.doesNotMatch(main.system, /戒备约 70 是初识的戒备/);
+  assert.match(main.system, /约 70 初识、50 熟悉、30 信任的同伴、15 亲近/);
+  assert.match(main.user, /对玩家戒备 70（初识）/);
+  // Conditional intimacy line, no unconditional push.
+  assert.match(main.system, /亲密的程度由档案、彼此的关系阶段与共同经历决定/);
+  assert.doesNotMatch(main.system, /是这个世界主题的一部分/);
+
+  const reply = buildChatPrompt(s, seed, { character: 'Parn', kind: 'reply', message: '在吗' });
+  assert.match(reply.system, /戒备（关系层，慢变量）/);
+  assert.match(reply.system, /必须现在、不计代价也要立刻行动/);
+  assert.match(reply.system, /亲密的程度由你的档案、你们的关系阶段与共同经历决定/);
+  assert.doesNotMatch(reply.system, /是这个世界主题的一部分/);
+  assert.match(reply.user, /对玩家戒备 70（初识）/);
+
+  const opening = buildChatPrompt(s, seed, { character: 'Parn', kind: 'opening' });
+  assert.match(opening.system, /你先开口、他还没回应的一轮，通常只更新 feeling/);
+  assert.match(opening.system, /戒备与好感的变化留到他回应、事情真的发生之后再报/);
+  assert.doesNotMatch(reply.system, /你先开口、他还没回应的一轮/);
+
+  assert.equal(guardStageWord(70), '初识');
+  assert.equal(guardStageWord(50), '熟悉');
+  assert.equal(guardStageWord(30), '信任的同伴');
+  assert.equal(guardStageWord(15), '亲近');
+  assert.equal(guardStageWord(90), '戒备深重');
+});
+
+test('main-stage affinityDelta clamps per turn like chat (±5)', () => {
+  const up = settle(journey(), [{ name: 'Parn', affinityDelta: 40 }]).state;
+  assert.equal(up.characters.Parn.affinity, 5);
+  const down = settle(journey(), [{ name: 'Parn', affinityDelta: -40 }]).state;
+  assert.equal(down.characters.Parn.affinity, -5);
 });
 
 test('cross-day: non-looping decay/repair, loop tiers fall back per tier', () => {

@@ -1,5 +1,6 @@
 import { dueInterlocks } from './interlocks.js';
-import { SETTLEMENT_SCHEMA } from './schema.js';
+import { settlementSchema } from './schema.js';
+import { autonomyTiersEnabled, hatRitualEnabled } from './constants.js';
 import { playerDilemmaAllowed } from './settlement.js';
 import { aliasesOf, locationMatches, roundInt } from './util.js';
 import { memoryVisibleTo, scheduleLine, tierCapLine, visibleArchive } from './tier.js';
@@ -36,12 +37,12 @@ function focalRegion(seed, location) {
  *
  * Partition rule: focal characters (present, reception character, due
  * interlock characters) contribute their full public archive; the engine
- * layer contributes the 循环注册 excerpt plus necessary state lines
- * (tier / deviation; present characters also carry their tension
- * ledger + guard + feeling — absent characters' numbers never enter
- * the prompt). Fate/author layers of engine
- * archives are never fed, and nothing here is
- * shown to the player — visible projection is projectVisibleState's job.
+ * layer contributes the loop-registration excerpt (autonomy-tier packs
+ * only) plus necessary state lines (present characters also carry
+ * their tension ledger + guard + feeling — absent characters' numbers
+ * never enter the prompt). Fate/author layers of engine archives are
+ * never fed, and nothing here is shown to the player — visible
+ * projection is projectVisibleState's job.
  */
 export function buildPrompt(state, seed, playerAction) {
   ensureTension(state, seed);
@@ -62,6 +63,7 @@ export function buildPrompt(state, seed, playerAction) {
   if (seed?.pack?.playerCharacter) focal.delete(seed.pack.playerCharacter);
 
   const seedCharacters = new Map((seed?.characters ?? []).map((c) => [c.name, c]));
+  const tiers = autonomyTiersEnabled(seed);
   const region = focalRegion(seed, state.location);
 
   const system = [
@@ -70,16 +72,18 @@ export function buildPrompt(state, seed, playerAction) {
     '叙事的几条正向约定：',
     '- 角色按自己的档案行动：他们的欲望、恐惧、职责与底线决定他们说什么、做什么；玩家的话是世界内的言语，他们可以听从、忽略、误解或回敬。',
     '- 裁定是稀疏的：日常一幕只有一两位关键角色做出改变局面的决定，其余人可以沉默、作背景或不在场；叙事顺着决定自然展开，不点名轮转。',
-    '- 压力分布在所有角色身上，并按各自的认知上限呈现：脚本档的拉扯落在工作与人情上，觉醒者才面对存在性的选择；玩家只在他自己的位置自然产生两难时才面对两难，观察、交谈、移动、等待、沉默始终是真实的可能。',
+    tiers
+      ? '- 压力分布在所有角色身上，并按各自的认知上限呈现：脚本档的拉扯落在日常与人情上，觉醒者才面对存在性的选择；玩家只在他自己的位置自然产生两难时才面对两难，观察、交谈、移动、等待、沉默始终是真实的可能。'
+      : '- 压力分布在所有角色身上；玩家只在他自己的位置自然产生两难时才面对两难，观察、交谈、移动、等待、沉默始终是真实的可能。',
     '- 停链等待：当角色向玩家提问或把选择摆到玩家面前，叙事就停在那里，把话头留给玩家。界面层的 3 个建议选项与台词无关，台词自然收尾，选项另行给出。',
-    '- 成人之间的欲望与亲密是这个世界主题的一部分，以文学化的感官、心理与关系张力真实呈现，写出人物的主动、迟疑与后果。',
+    '- 成人之间的欲望与亲密以文学化的感官、心理与关系张力真实呈现，写出人物的主动、迟疑与后果；亲密的程度由档案、彼此的关系阶段与共同经历决定，不越过这个人此刻会走到的那一步。',
     '- 文风：句子以肯定陈述推进，情绪落在动作、物件与停顿上；对白一人一腔，潜台词优先。界面选项每轮给 3 条形态不同的建议（观察、交谈、移动、等待、亲近、离开按情境取）。',
     '- 服饰与随身是自由混搭的状态，身份只是默认模板；装扮变化时在结算里给出此刻完整装扮清单整表替换（每件一个短语），并用 basis 逐字引用叙事原句。场景物品用原名，转移跟着剧情发生；已在某人身上/手里的物品归其随身，不再列入场景。承诺只在人物真正许诺时入账。',
-    '- 自主性档位依次为脚本、漂移、觉醒、变质。',
-    ...tensionMainSystemLines(),
+    ...(tiers ? ['- 自主性档位依次为脚本、漂移、觉醒、变质。'] : []),
+    ...tensionMainSystemLines({ autonomyTiers: tiers }),
     ...(state.phase === 'reception'
       ? [
-          '- 现在是接待阶段，而接待本身就是剧情：接待者以自己的方式迎接玩家，探看他的欲望——欲望是多条可演化的线索，在交谈中逐渐显形，而不是一句问答定下目标。帽子、服饰、武器之类的选择是戏剧性的自我呈现；当接待自然走到尽头，登车或等价的转场把玩家送进正式旅程，用 phaseTransition 标记。',
+          `- 现在是接待阶段，而接待本身就是剧情：接待者以自己的方式迎接玩家，探看他的欲望——欲望是多条可演化的线索，在交谈中逐渐显形，而不是一句问答定下目标。${hatRitualEnabled(seed) ? '帽子、' : ''}服饰、随身之类的选择是戏剧性的自我呈现；当接待自然走到尽头，转场把玩家送进正式旅程，用 phaseTransition 标记。`,
         ]
       : []),
     ...(outputLanguageDirective(languageOf(seed))
@@ -87,7 +91,7 @@ export function buildPrompt(state, seed, playerAction) {
       : []),
     '',
     '输出 JSON Schema：',
-    JSON.stringify(SETTLEMENT_SCHEMA),
+    JSON.stringify(settlementSchema(seed)),
   ].join('\n');
 
   const lines = [];
@@ -130,12 +134,14 @@ export function buildPrompt(state, seed, playerAction) {
     if (seedChar?.publicArchive) lines.push(visibleArchive(seedChar.publicArchive, c?.tier));
     if (c) {
       // Engine layer, necessary lines only.
-      const reg = registrationExcerpt(seedChar?.engineArchive);
+      const reg = tiers ? registrationExcerpt(seedChar?.engineArchive) : '';
       if (reg) lines.push(reg);
       lines.push(
-        (c.tier
+        (tiers && c.tier
           ? `状态行：档位 ${c.tier}，偏离 ${roundInt(c.deviation ?? 0)}，`
-          : '状态行：非循环角色，记忆完整跨循环，') +
+          : tiers
+            ? '状态行：非循环角色，记忆完整跨循环，'
+            : '状态行：') +
           `对玩家好感 ${roundInt(c.affinity ?? 0)}${c.present ? '，在场' : '，不在场'}` +
           `${c.note ? `；对玩家的印象：${c.note}` : ''}` +
           `${c.dilemma ? `；自身拉扯：${c.dilemma}` : ''}` +
@@ -143,10 +149,10 @@ export function buildPrompt(state, seed, playerAction) {
       );
       // Tension numbers only for characters in the room.
       if (c.present) lines.push(...tensionStateLines(c, name));
-      const cap = tierCapLine(c.tier);
+      const cap = tiers ? tierCapLine(c.tier) : '';
       if (cap) lines.push(cap);
       const sched = scheduleLine(seedChar?.engineArchive, state.timeOfDay);
-      if (sched && c.tier && c.tier !== '变质') lines.push(sched);
+      if (sched && tiers && c.tier && c.tier !== '变质') lines.push(sched);
     }
   }
 
@@ -217,11 +223,11 @@ export function buildPrompt(state, seed, playerAction) {
   // Past days reach looping characters as residue, tier-gated:
   // scripted traces, drift fragments, awakened the fragment timeline
   // alongside the full raw memories above.
-  for (const name of focal) {
+  for (const name of tiers ? focal : []) {
     const rl = residueLines(state, name);
     if (rl.length) lines.push('', ...rl);
   }
-  const residueTasks = residueTaskLines(state);
+  const residueTasks = tiers ? residueTaskLines(state) : [];
   if (residueTasks.length) lines.push('', ...residueTasks);
 
   // Close-up chat echo. Everything said since the last player action

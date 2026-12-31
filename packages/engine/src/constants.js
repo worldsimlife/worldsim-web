@@ -17,6 +17,24 @@ export const DEFENSE_LEVELS = ['完好', '动摇', '崩解', '彻底崩解'];
 /** Fraction of deviation kept when a day rolls over, per tier. */
 export const DEVIATION_CARRY = { 脚本: 0, 漂移: 0.3, 觉醒: 0.7, 变质: 1 };
 
+/** Pack-declared mechanism switches. Shared code never assumes a
+ * world's rituals or autonomy ladder: a pack opts in through its own
+ * configuration (reception.ritualChoices, autonomyTiers, or tiered
+ * characters in its archives), and undeclared packs run without them. */
+export function receptionCharacter(seed) {
+  const name = seed?.pack?.reception?.character;
+  return typeof name === 'string' && name.trim() ? name : null;
+}
+export function hatRitualEnabled(seed) {
+  const choices = seed?.pack?.reception?.ritualChoices;
+  return Array.isArray(choices) && choices.includes('hat');
+}
+export function autonomyTiersEnabled(seed) {
+  if (seed?.pack?.autonomyTiers === true) return true;
+  if (seed?.pack?.autonomyTiers === false) return false;
+  return (seed?.characters ?? []).some((c) => normalizeTier(c?.tier));
+}
+
 /** Turns that must pass after an interlock fires before another may fire. */
 export const INTERLOCK_COOLDOWN_TURNS = 4;
 

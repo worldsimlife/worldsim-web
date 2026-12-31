@@ -27,7 +27,7 @@
 }
 
 /* 默认变量只是兜底：实际配色由场景/时间主题驱动（App.tsx sceneTheme），
-   Welcome Center 纯白、白天日光、黄昏橙红、夜晚与酒馆内部才深。 */
+   接待场景纯白、白天日光、黄昏橙红、夜晚与室内才深。 */
 :root {
   color-scheme: dark;
   --bg: #0b0908;

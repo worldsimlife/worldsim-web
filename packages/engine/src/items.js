@@ -43,7 +43,7 @@ export function ledgerOf(state) {
   }
   const playerName = state.player?.name;
   // Legacy outfit lists sometimes hold whole state descriptions
-  // ("黑帽摘下放在椅上，衬衫敞开…") rather than item names; those
+  // ("外套搭在椅背上，衬衫敞开…") rather than item names; those
   // are not things and do not enter the ledger.
   const isItemName = (name) => norm(name).length <= 14 && !/[，。；、]/.test(norm(name));
   for (const name of state.player?.outfit ?? []) {

@@ -4,7 +4,7 @@ import { timeCovers, locationMatches, clockMinutes } from './util.js';
 function isPrivateLocation(state, seed, node) {
   // node.public === false only means the timetable is an engine-side
   // coordination index the characters do not foresee — it is NOT a private
-  // place. (Treating it as private suppressed every westworld interlock.)
+  // place. (Treating it as private would suppress every interlock.)
   if (node.private === true) return true;
   const declared = seed?.pack?.privateLocations;
   if (Array.isArray(declared) && declared.includes(state.location)) return true;

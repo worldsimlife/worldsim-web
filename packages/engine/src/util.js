@@ -86,7 +86,7 @@ export function aliasesOf(seedChar) {
 
 /**
  * Resolve a model-written name to the canonical character name: exact name,
- * pack alias （安吉拉 -> Angela), or unique first name (Dolores -> Dolores
+ * pack alias (a display name -> canonical name), or unique first name
  * Abernathy). Returns null when nothing matches — unknown people are never
  * invented. Without a seed, only exact state keys resolve (caller passes
  * knownNames).
@@ -182,9 +182,8 @@ export function timeCovers(nodeTime, stateTime) {
 }
 
 /**
- * Loose location match: interlock/region names are canonical ("Mariposa",
- * "Sweetwater Main Street") while narration locations are prose
- * ("Mariposa 酒馆大厅", "甜水镇主街"). Match when either contains the other
+ * Loose location match: interlock/region names are canonical ("酒馆",
+ * "港口") while narration locations are prose ("酒馆大厅" vs "酒馆"). Match when either contains the other
  * or they share a distinctive token. Null node location means the table
  * did not pin a place — the event may surface wherever its people are.
  */

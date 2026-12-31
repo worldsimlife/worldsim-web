@@ -146,7 +146,9 @@ export function applySettlement(state, settlement, ctx = {}) {
     }
     if (typeof update.present === 'boolean') c.present = update.present;
     if (Number.isFinite(update.affinityDelta)) {
-      c.affinity = roundInt(clamp((c.affinity ?? 0) + update.affinityDelta, -100, 100));
+      // Same per-turn clamp the chat settlement applies (±5).
+      const delta = clamp(roundInt(update.affinityDelta), -5, 5);
+      c.affinity = roundInt(clamp((c.affinity ?? 0) + delta, -100, 100));
     }
     if (Number.isFinite(update.deviationDelta) && c.tier) {
       // Non-looping characters are exempt from deviation/tier settlement;
