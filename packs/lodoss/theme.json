@@ -1,0 +1,516 @@
+{
+  "name": "lodoss",
+  "label": "罗德岛战记 · 港口黄昏 / 王都正午 / 森林晨光 / 酒馆夜色",
+  "fonts": {
+    "serif": "\"Songti SC\", \"STSong\", \"Noto Serif CJK SC\", Georgia, serif",
+    "sans": "\"PingFang SC\", \"Microsoft YaHei\", system-ui, sans-serif",
+    "mono": "\"SF Mono\", Consolas, monospace"
+  },
+  "radius": {
+    "sm": "4px",
+    "md": "10px",
+    "lg": "16px",
+    "pill": "999px"
+  },
+  "spacing": {
+    "xs": "4px",
+    "sm": "8px",
+    "md": "16px",
+    "lg": "24px",
+    "xl": "40px"
+  },
+  "periods": {
+    "reception": {
+      "label": "港口黄昏",
+      "cssVariables": {
+        "--bg": "#1d2a3d",
+        "--surface": "#26364c",
+        "--surface-muted": "#31465f",
+        "--text": "#f1e6cf",
+        "--muted": "#b8a888",
+        "--border": "#3d546e",
+        "--accent": "#c99a3f",
+        "--on-accent": "#241a05",
+        "--shadow": "0 12px 40px rgba(0,0,0,0.4)"
+      }
+    },
+    "day": {
+      "label": "王都正午",
+      "cssVariables": {
+        "--bg": "#f1e6cf",
+        "--surface": "#faf3e0",
+        "--surface-muted": "#e6d7b8",
+        "--text": "#2e2418",
+        "--muted": "#8a7f6a",
+        "--border": "#d8c49c",
+        "--accent": "#1d4e6e",
+        "--on-accent": "#f5ecd7",
+        "--shadow": "0 12px 40px rgba(90,60,20,0.14)"
+      }
+    },
+    "dusk": {
+      "label": "港口黄昏",
+      "cssVariables": {
+        "--bg": "#2a3049",
+        "--surface": "#363e5c",
+        "--surface-muted": "#434e6e",
+        "--text": "#f3e9d2",
+        "--muted": "#c0b096",
+        "--border": "#4d5a7d",
+        "--accent": "#e0a44f",
+        "--on-accent": "#2a1a05",
+        "--shadow": "0 12px 40px rgba(0,0,0,0.35)"
+      }
+    },
+    "night": {
+      "label": "酒馆夜色",
+      "cssVariables": {
+        "--bg": "#17130e",
+        "--surface": "#221b12",
+        "--surface-muted": "#2e2517",
+        "--text": "#f0e2c8",
+        "--muted": "#b39a72",
+        "--border": "#453620",
+        "--accent": "#dda856",
+        "--on-accent": "#241105",
+        "--shadow": "0 12px 40px rgba(0,0,0,0.45)"
+      }
+    }
+  },
+  "scenePeriods": {
+    "罗德岛港口": "dusk",
+    "冒险者酒馆": "night",
+    "弗雷姆王都布雷德": "day",
+    "归还之林": "day",
+    "马莫边境": "dusk"
+  },
+  "hourPeriods": [
+    {
+      "from": "05:00",
+      "to": "16:59",
+      "period": "day"
+    },
+    {
+      "from": "17:00",
+      "to": "19:59",
+      "period": "dusk"
+    },
+    {
+      "from": "20:00",
+      "to": "04:59",
+      "period": "night"
+    }
+  ],
+  "ui": {
+    "storagePrefix": "lodoss",
+    "hatLabels": null,
+    "backLabel": "← 港口",
+    "loadingLine": "海风里，罗德岛正在苏醒…",
+    "conflictsEmptyLine": "港口暂时只有海风与鸥鸣。",
+    "threshold": {
+      "theme": "dusk",
+      "heroAsset": "lodoss-hero.webp",
+      "heroAlt": "黄昏的港口，蒂德莉特与帕恩站在栈桥边望向远处被诅咒的岛影，帆船与灯火在暮色里",
+      "heroPosition": "62% 30%",
+      "heroPositionWide": "58% 38%",
+      "heroFade": "strong",
+      "wordmarkLeft": "LODOSS",
+      "wordmarkRight": "被诅咒的岛",
+      "speakerName": "罗德岛战记 · Record of Lodoss War",
+      "greeting": "「船靠岸了。」",
+      "greetingChars": 8.5,
+      "returningSuffix": "你回来了。」",
+      "returningLine": "港口的人还记得你上次站在哪里。",
+      "introLine": "被诅咒的岛罗德岛。弗雷姆与马莫隔岛对峙，灰色魔女在暗处注视——而你，刚刚踏上这座岛。",
+      "enterLabel": "踏上罗德岛",
+      "continueLabel": "继续旅程",
+      "newReceptionLabel": "重新抵达",
+      "footerNote": "剑与魔法的世界；战争、誓言与成长。",
+      "attributionPrefix": "引擎规则与世界档案移植自开源项目",
+      "palette": {
+        "ink": "#f1e6cf",
+        "muted": "#c99a3f",
+        "soft": "#d8c9a8",
+        "line": "#c99a3f",
+        "fade": "#141c2a"
+      }
+    },
+    "reception": {
+      "wordmark": "LODOSS · 罗德岛港口",
+      "speakerName": "帕恩",
+      "heroAsset": "lodoss-hero.webp",
+      "heroAlt": "黄昏港口，蒂德莉特与帕恩站在栈桥边",
+      "opening": "黄昏的港口，帆船靠岸，灯火一盏盏亮起来。咸腥的海风里混着鱼市与香料的味道，远处被诅咒的岛的山影沉在暮色里。\n\n你提着行李走下栈桥，一个棕发青年正帮老水手搬完货，抬头看见生面孔，眼睛一下子亮了。他大步走过来，笑得毫无阴霾；不远处的高处，一位金发长耳的精灵女子望着海，耳朵却朝着你们的方向。\n\n「哦！生面孔！你也是乘这班船来的？」青年伸出手，「我叫帕恩，见习骑士。罗德岛可不是什么太平地方——你为什么来这里？想找什么？又有什么，是你绝不愿失去的？」",
+      "openingChoices": [
+        "我想成为骑士，守护值得守护的人",
+        "听说岛上有古代遗迹和宝藏，我来碰碰运气",
+        "战争要来了，我想看看自己能做些什么",
+        "（望向远处的山影）那就是被诅咒的岛吗？"
+      ],
+      "fallbackChoices": [
+        "先听帕恩继续说",
+        "问一句心里想问的",
+        "在港口停留一会儿"
+      ],
+      "boardLabel": "跟着帕恩走进酒馆 · 在罗德岛安顿下来",
+      "boardingLabel": "海风里，酒馆的灯火与笑声渐渐围上来…",
+      "stayLabel": "先在港口停留一会儿",
+      "stayMessage": "先不去酒馆。我还想在港口多站一会儿，帕恩。",
+      "waitingLine": "帕恩在想",
+      "inputLabel": "对帕恩说",
+      "inputPlaceholder": "回应他——或者追问、打量这座岛…",
+      "inputWaitingPlaceholder": "帕恩在想…",
+      "emptyInputError": "对帕恩说点什么——回答他、追问他，或者说说你为何而来。",
+      "turnError": "帕恩的话卡在半途。你的话已经说出口，点「再说一次」他会接着听，不必重打。",
+      "boardError": "酒馆的门一时没有打开。你们的对话都还在，稍后再走进去也可以。",
+      "palette": {
+        "bg": "#1d2a3d",
+        "ink": "#f1e6cf",
+        "dim": "#b8a888",
+        "accent": "#c99a3f",
+        "border": "#3d546e",
+        "bubble": "#26364c",
+        "blood": "#c25a44",
+        "onAccent": "#241a05"
+      },
+      "sceneLabel": "罗德岛港口",
+      "scenePhase": "黄昏"
+    },
+    "sceneThemes": {
+      "day": {
+        "name": "day",
+        "bright": true,
+        "vars": {
+          "--bg": "#f1e6cf",
+          "--surface": "#faf3e0",
+          "--surface-2": "#e6d7b8",
+          "--text": "#2e2418",
+          "--dim": "#8a7f6a",
+          "--border": "#d8c49c",
+          "--accent": "#1d4e6e",
+          "--on-accent": "#f5ecd7",
+          "--blood": "#9c3a2e"
+        }
+      },
+      "dusk": {
+        "name": "dusk",
+        "bright": false,
+        "vars": {
+          "--bg": "#2a3049",
+          "--surface": "#363e5c",
+          "--surface-2": "#434e6e",
+          "--text": "#f3e9d2",
+          "--dim": "#c0b096",
+          "--border": "#4d5a7d",
+          "--accent": "#e0a44f",
+          "--on-accent": "#2a1a05",
+          "--blood": "#e89a7a"
+        }
+      },
+      "night": {
+        "name": "night",
+        "bright": false,
+        "vars": {
+          "--bg": "#17130e",
+          "--surface": "#221b12",
+          "--surface-2": "#2e2517",
+          "--text": "#f0e2c8",
+          "--dim": "#b39a72",
+          "--border": "#453620",
+          "--accent": "#dda856",
+          "--on-accent": "#241105",
+          "--blood": "#e89a7a"
+        }
+      },
+      "indoorDay": {
+        "name": "indoor-day",
+        "bright": true,
+        "vars": {
+          "--bg": "#efe0c4",
+          "--surface": "#faf2df",
+          "--surface-2": "#e2d0ac",
+          "--text": "#2e2418",
+          "--dim": "#7d6a4c",
+          "--border": "#d3ba8c",
+          "--accent": "#7a4a21",
+          "--on-accent": "#fff6e8",
+          "--blood": "#9c3a2e"
+        }
+      },
+      "indoorNight": {
+        "name": "indoor-night",
+        "bright": false,
+        "vars": {
+          "--bg": "#1f160d",
+          "--surface": "#2b2013",
+          "--surface-2": "#382a19",
+          "--text": "#f3e3c4",
+          "--dim": "#c4a37e",
+          "--border": "#503c28",
+          "--accent": "#dda856",
+          "--on-accent": "#241105",
+          "--blood": "#e89a7a"
+        }
+      },
+      "forest": {
+        "name": "forest",
+        "bright": true,
+        "vars": {
+          "--bg": "#e4ecd9",
+          "--surface": "#f2f6e8",
+          "--surface-2": "#d3dfc0",
+          "--text": "#24301e",
+          "--dim": "#6a7a5c",
+          "--border": "#b8c8a4",
+          "--accent": "#3d6e4e",
+          "--on-accent": "#f2f6e8",
+          "--blood": "#9c3a2e"
+        }
+      }
+    },
+    "nightishPattern": "黄昏|傍晚|夜晚|晚上|深夜|午夜",
+    "sceneRules": [
+      {
+        "locationPattern": "酒馆|客房|王宫|謁见|室内|房间",
+        "theme": "indoorDay",
+        "themeNight": "indoorNight"
+      },
+      {
+        "locationPattern": "归还之林|森林|林间|精灵聚落",
+        "theme": "forest"
+      },
+      {
+        "phasePattern": "黄昏|傍晚",
+        "theme": "dusk"
+      },
+      {
+        "phasePattern": "夜晚|晚上|深夜|午夜",
+        "theme": "night"
+      }
+    ],
+    "defaultSceneTheme": "day",
+    "sceneVisuals": [
+      {
+        "locationPattern": "港口|码头|栈桥|船",
+        "alt": "黄昏的罗德岛港口，帆船与灯火",
+        "asset": "lodoss-hero.webp"
+      },
+      {
+        "locationPattern": "酒馆|客房|长桌",
+        "alt": "冒险者酒馆：壁炉、长桌与地图",
+        "asset": "tavern.webp"
+      },
+      {
+        "locationPattern": "归还之林|森林|精灵",
+        "alt": "归还之林：古木、溪流与精灵的光",
+        "asset": "forest.webp"
+      },
+      {
+        "locationPattern": "布雷德|王都|弗雷姆|集市",
+        "alt": "弗雷姆王都布雷德：白城与蓝旗",
+        "asset": "blade.webp"
+      },
+      {
+        "alt": "罗德岛的一角",
+        "asset": "lodoss-hero.webp"
+      }
+    ],
+    "sceneCaption": {
+      "brightFade": "#f1e6cf",
+      "brightInk": "#2e2418",
+      "brightMuted": "#1d4e6e",
+      "darkInk": "#f3e9d2",
+      "darkMuted": "#d8c690"
+    },
+    "chat": {
+      "character": "Parn",
+      "entryLabel": "和 {name} 聊聊",
+      "shortLabel": "聊聊",
+      "backLabel": "← 回到故事",
+      "historyLabel": "交谈记录",
+      "inputLabel": "对 {name} 说",
+      "inputPlaceholder": "说点什么…",
+      "inputWaitingPlaceholder": "在想…",
+      "sendLabel": "发送",
+      "stopLabel": "停一下",
+      "accent": "#c99a3f",
+      "onAccent": "#241a05",
+      "waitingLine": "在想",
+      "emptyInputError": "说点什么再送出去。",
+      "turnError": "这句话没能递到对方面前。点「再说一次」会接着听，不必重打。",
+      "retryLabel": "再说一次",
+      "openingFallback": "「哦，是你！」帕恩眼睛一亮，「正好，我也有话想和你说。」",
+      "expressions": {},
+      "closedEyes": null,
+      "backdrop": "linear-gradient(180deg, #2a3049, #1d2a3d 45%, #141c2a)",
+      "alt": "罗德岛的黄昏港口",
+      "receptionBackLabel": "← 回到港口",
+      "displayName": "帕恩",
+      "characters": {
+        "Deedlit": {
+          "displayName": "蒂德莉特",
+          "expressions": {
+            "neutral": "deedlit-chat/neutral-v3.webp",
+            "happy": "deedlit-chat/happy-v3.webp",
+            "laugh": "deedlit-chat/laugh-v3.webp",
+            "shy": "deedlit-chat/shy-v3.webp",
+            "surprised": "deedlit-chat/surprised-v3.webp",
+            "sad": "deedlit-chat/sad-v3.webp",
+            "angry": "deedlit-chat/angry-v3.webp",
+            "thinking": "deedlit-chat/thinking-v3.webp",
+            "troubled": "deedlit-chat/troubled-v3.webp",
+            "sleepy": "deedlit-chat/closed-eyes-v3.webp"
+          },
+          "closedEyes": "deedlit-chat/closed-eyes-v3.webp",
+          "framing": {
+            "eyeX": 0.584,
+            "eyeY": 0.23,
+            "widthRatio": 1.0,
+            "bandShift": -0.12,
+            "aspect": 1.7778,
+            "anchorShiftY": -0.06,
+            "blinkEyes": [
+              [0.478, 0.204, 0.045, 0.016],
+              [0.584, 0.23, 0.04, 0.015]
+            ]
+          },
+          "accent": "#7fa88f",
+          "onAccent": "#12241a",
+          "backdrop": "linear-gradient(180deg, #1d4a44, #173d38 45%, #102a28)",
+          "alt": "蒂德莉特：金色长发与尖耳，额前红宝石额饰，绿衣蓝披风持剑立于林间",
+          "waitingLine": "她在想",
+          "inputPlaceholder": "对蒂朵说点什么…",
+          "openingFallback": "「……是你。」蒂朵收回望海的目光，语气淡淡的，「有事就说吧，人类。」",
+          "inputWaitingPlaceholder": "她在想…",
+          "stopLabel": "让她停一下"
+        },
+        "Slayn": {
+          "displayName": "史列因",
+          "expressions": {},
+          "closedEyes": null,
+          "accent": "#4a6e9c",
+          "onAccent": "#f5ecd7",
+          "backdrop": "linear-gradient(180deg, #22344c, #182638 45%, #101a28)",
+          "alt": "史列因",
+          "waitingLine": "他在想",
+          "inputPlaceholder": "对史列因说点什么…",
+          "openingFallback": "「坐吧。」史列因合上书，「正好，我有些事想问你。」",
+          "inputWaitingPlaceholder": "他在想…",
+          "stopLabel": "让他停一下"
+        },
+        "Ghim": {
+          "displayName": "吉姆",
+          "expressions": {},
+          "closedEyes": null,
+          "accent": "#b06a2e",
+          "onAccent": "#fff6e8",
+          "backdrop": "linear-gradient(180deg, #3a2a18, #2b2013 45%, #1f160d)",
+          "alt": "吉姆",
+          "waitingLine": "他在想",
+          "inputPlaceholder": "对吉姆说点什么…",
+          "openingFallback": "「哈！来得正好！」吉姆举起麦酒，「坐下喝一杯再说！」",
+          "inputWaitingPlaceholder": "他在想…",
+          "stopLabel": "让他停一下"
+        },
+        "Etoh": {
+          "displayName": "埃特",
+          "expressions": {},
+          "closedEyes": null,
+          "accent": "#c9a86a",
+          "onAccent": "#241a05",
+          "backdrop": "linear-gradient(180deg, #38301e, #2a2415 45%, #1c180e)",
+          "alt": "埃特",
+          "waitingLine": "他在想",
+          "inputPlaceholder": "对埃特说点什么…",
+          "openingFallback": "「你来了。」埃特温和地笑了笑，「先坐下休息吧。」",
+          "inputWaitingPlaceholder": "他在想…",
+          "stopLabel": "让他停一下"
+        },
+        "Woodchuck": {
+          "displayName": "伍德恰克",
+          "expressions": {},
+          "closedEyes": null,
+          "accent": "#8a7f5c",
+          "onAccent": "#fff6e8",
+          "backdrop": "linear-gradient(180deg, #33301f, #26241a 45%, #1a1912)",
+          "alt": "伍德恰克",
+          "waitingLine": "他在想",
+          "inputPlaceholder": "对伍德恰克说点什么…",
+          "openingFallback": "「哟，稀客。」伍德恰克笑眯眯地凑过来，「有什么想打听的？」",
+          "inputWaitingPlaceholder": "他在想…",
+          "stopLabel": "让他停一下"
+        },
+        "Karla": {
+          "displayName": "卡拉",
+          "expressions": {},
+          "closedEyes": null,
+          "accent": "#9a9ab0",
+          "onAccent": "#16161f",
+          "backdrop": "linear-gradient(180deg, #2c2c3a, #1f1f2a 45%, #14141c)",
+          "alt": "卡拉",
+          "waitingLine": "她在想",
+          "inputPlaceholder": "对卡拉说点什么…",
+          "openingFallback": "「……你来了。」灰袍女子轻声说，「罗德岛的风，今晚有些不同呢。」",
+          "inputWaitingPlaceholder": "她在想…",
+          "stopLabel": "让她停一下"
+        },
+        "Kashue": {
+          "displayName": "卡修",
+          "expressions": {},
+          "closedEyes": null,
+          "accent": "#2e6ea8",
+          "onAccent": "#f5ecd7",
+          "backdrop": "linear-gradient(180deg, #1d3a56, #162c42 45%, #0f1e2e)",
+          "alt": "卡修",
+          "waitingLine": "他在想",
+          "inputPlaceholder": "对卡修说点什么…",
+          "openingFallback": "「哈哈！来得正好！」卡修大笑，「坐，喝一杯再谈正事！」",
+          "inputWaitingPlaceholder": "他在想…",
+          "stopLabel": "让他停一下"
+        },
+        "Beld": {
+          "displayName": "贝尔德",
+          "expressions": {},
+          "closedEyes": null,
+          "accent": "#5c5c6e",
+          "onAccent": "#f0e6d2",
+          "backdrop": "linear-gradient(180deg, #26262e, #1a1a20 45%, #101014)",
+          "alt": "贝尔德",
+          "waitingLine": "他在想",
+          "inputPlaceholder": "对贝尔德说点什么…",
+          "openingFallback": "「报上名来。」王座上的男人睁开眼睛，目光如铁。",
+          "inputWaitingPlaceholder": "他在想…",
+          "stopLabel": "让他停一下"
+        },
+        "Ashram": {
+          "displayName": "亚修拉姆",
+          "expressions": {},
+          "closedEyes": null,
+          "accent": "#6e3a3a",
+          "onAccent": "#f5e8e0",
+          "backdrop": "linear-gradient(180deg, #332222, #261a1a 45%, #1a1212)",
+          "alt": "亚修拉姆",
+          "waitingLine": "他在想",
+          "inputPlaceholder": "对亚修拉姆说点什么…",
+          "openingFallback": "「……是你。」黑骑士冷冷地看着来人，「有话就说。」",
+          "inputWaitingPlaceholder": "他在想…",
+          "stopLabel": "让他停一下"
+        },
+        "Parn": {
+          "displayName": "帕恩",
+          "expressions": {},
+          "closedEyes": null,
+          "accent": "#c99a3f",
+          "onAccent": "#241a05",
+          "backdrop": "linear-gradient(180deg, #2a3049, #1d2a3d 45%, #141c2a)",
+          "alt": "帕恩",
+          "waitingLine": "他在想",
+          "inputPlaceholder": "对帕恩说点什么…",
+          "openingFallback": "「哦，是你！」帕恩眼睛一亮，「正好，我也有话想和你说。」",
+          "inputWaitingPlaceholder": "他在想…",
+          "stopLabel": "让他停一下"
+        }
+      }
+    }
+  }
+}

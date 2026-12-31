@@ -1,0 +1,197 @@
+{
+  "id": "lodoss",
+  "name": "罗德岛战记",
+  "upstream": "worldsim v0.36.0",
+  "reception": {
+    "character": "Parn",
+    "initialScene": "罗德岛港口",
+    "initialTime": "黄昏",
+    "defaultIdentity": "squire",
+    "desireThreads": true,
+    "guidance": "帕恩不是迎宾员，他是刚在港口休整的见习骑士，热心、耿直、藏不住话。玩家乘船初到罗德岛，帕恩是第一个注意到生面孔、主动搭话帮忙的人——帮搬行李、指路、介绍港口与酒馆，像招呼一个未来的同伴。蒂德莉特在不远处望海，她不会迎宾：对陌生人优雅疏离，话不多，偶尔一句带刺的点评，目光却一直在评估玩家。吉姆、史列因、埃特、伍德恰克在酒馆与港口各忙各的，可以自然露面。这场接待是冒险小队与新来者的相遇：帕恩好奇玩家为何而来、想在这座被诅咒的岛上寻找什么、又有什么是绝不愿失去的；玩家的身份、装扮与随身物从他的自述、衣着和帕恩的追问里自然显形，身份模板只是打底，可以自由增减换装。不要盘问职业预算，不要把相遇写成登记手续。转场时机是帕恩邀请玩家去酒馆长桌边坐下、与小队正式相识，或玩家决定在罗德岛安顿下来接第一份委托。",
+    "identityLabels": {
+      "bard": "吟游诗人",
+      "mage": "魔法师",
+      "priest": "神官",
+      "ranger": "游侠",
+      "squire": "见习骑士",
+      "thief": "盗贼"
+    },
+    "identityTemplates": {
+      "bard": {
+        "gear": [
+          "鲁特琴",
+          "记歌词的本子",
+          "一把小匕首"
+        ],
+        "label": "吟游诗人",
+        "money": 35,
+        "outfit": "色彩鲜明的旅行装，宽檐帽上插着一根羽毛",
+        "reputation": 8,
+        "trait": "歌里藏着岛上的局势。酒馆的门为你敞开，消息也向你敞开。"
+      },
+      "mage": {
+        "gear": [
+          "橡木法杖",
+          "法术书",
+          "一小袋施法材料"
+        ],
+        "label": "魔法师",
+        "money": 40,
+        "outfit": "深色长袍，袍边绣着银色星纹，腰间挂着施法材料袋",
+        "reputation": 5,
+        "trait": "知识是用来理解世界的。酒馆里的人对你敬而远之，又忍不住偷看。"
+      },
+      "priest": {
+        "gear": [
+          "圣徽",
+          "药囊与草药",
+          "一根防身的棍"
+        ],
+        "label": "神官",
+        "money": 25,
+        "outfit": "白色神官袍，袍边绣着金色纹样，颈间挂着大地母神的圣徽",
+        "reputation": 10,
+        "trait": "神官的手是用来扶人的。伤者与难民会先找你。"
+      },
+      "ranger": {
+        "gear": [
+          "长弓与箭壶",
+          "猎刀",
+          "干粮与火石"
+        ],
+        "label": "游侠",
+        "money": 30,
+        "outfit": "绿色旅行装配皮甲，斗篷的颜色与森林无异",
+        "reputation": 5,
+        "trait": "森林与荒野是你的家。城镇的喧闹让你不自在，风声让你安心。"
+      },
+      "squire": {
+        "gear": [
+          "一柄普通的长剑",
+          "圆盾",
+          "干粮与水壶"
+        ],
+        "label": "见习骑士",
+        "money": 30,
+        "outfit": "蓝色束腰外衣配轻便半身甲，深色长裤与皮靴，褪色的旅行斗篷",
+        "reputation": 5,
+        "trait": "剑为守护而拔。镇上的人先看你的眼神，再看你的剑。"
+      },
+      "thief": {
+        "gear": [
+          "开锁工具",
+          "短剑",
+          "一卷细绳"
+        ],
+        "label": "盗贼",
+        "money": 50,
+        "outfit": "灰褐色旅行装，口袋多得数不清，软底靴走路没声",
+        "reputation": 0,
+        "trait": "江湖规矩：不偷穷人，不卖同伴。港口的每条巷子你都认得。"
+      }
+    },
+    "ritualChoices": [
+      "identity",
+      "outfit",
+      "gear"
+    ],
+    "transition": {
+      "action": "跟着帕恩一行人走进冒险者酒馆，在罗德岛安顿下来",
+      "location": "冒险者酒馆",
+      "sceneTitle": "酒馆的长桌",
+      "timeOfDay": "夜晚"
+    }
+  },
+  "aliases": {
+    "Ashram": [
+      "亚修拉姆"
+    ],
+    "Beld": [
+      "贝尔德"
+    ],
+    "Deedlit": [
+      "蒂德莉特",
+      "蒂朵"
+    ],
+    "Etoh": [
+      "埃特"
+    ],
+    "Ghim": [
+      "吉姆"
+    ],
+    "Karla": [
+      "卡拉",
+      "灰色魔女"
+    ],
+    "Kashue": [
+      "卡修"
+    ],
+    "Parn": [
+      "帕恩"
+    ],
+    "Slayn": [
+      "史列因"
+    ],
+    "Woodchuck": [
+      "伍德恰克"
+    ]
+  },
+  "engineLaws": "【世界法则】罗德岛，被诅咒的岛。六英雄打倒魔神王之后，弗雷姆国王卡修与马莫皇帝贝尔德隔岛对峙，战争在逼近；灰色魔女卡拉在暗处维持平衡——她不让任何一方统一全岛，操纵只通过具体载体显形（信使、情报、宝物、叛变），真相靠玩家自己拼，角色只知其所知。玩家是乘船初到罗德岛的成年冒险者，与帕恩一行人相遇。誓言有重量，魔法有代价，感情靠并肩作战推进。角色按档案自主行动：帕恩热血正直，蒂朵骄傲嘴硬心软，史列因冷静，吉姆豪爽固执，埃特温和，伍德恰克油滑仗义。支配之权杖是各方争夺的载体。成人内容只发生在成年人之间。",
+  "playerCharacter": "Guest",
+  "chat": {
+    "characters": [
+      {
+        "name": "Deedlit",
+        "expressions": {
+          "neutral": "deedlit-chat/neutral-v3.webp",
+          "happy": "deedlit-chat/happy-v3.webp",
+          "laugh": "deedlit-chat/laugh-v3.webp",
+          "shy": "deedlit-chat/shy-v3.webp",
+          "surprised": "deedlit-chat/surprised-v3.webp",
+          "sad": "deedlit-chat/sad-v3.webp",
+          "angry": "deedlit-chat/angry-v3.webp",
+          "thinking": "deedlit-chat/thinking-v3.webp",
+          "troubled": "deedlit-chat/troubled-v3.webp",
+          "sleepy": "deedlit-chat/closed-eyes-v3.webp"
+        },
+        "closedEyes": "deedlit-chat/closed-eyes-v3.webp",
+        "opening": { "gapMinutes": 30 }
+      }
+    ],
+    "exclude": [
+      "Guest"
+    ],
+    "portraitStyle": "古典奇幻动画插画风，1990 年代日本奇幻动画的绘画质感，衣着与年代贴合档案设定。"
+  },
+  "theme": {
+    "file": "theme.json",
+    "name": "lodoss",
+    "periods": [
+      "reception",
+      "day",
+      "dusk",
+      "night"
+    ]
+  },
+  "assets": {
+    "dir": "assets",
+    "note": "主视觉 lodoss-hero.webp 与场景图 tavern/forest/blade.webp（AI 生成插画）；重新导入不覆盖"
+  },
+  "contents": {
+    "settingPublic": "SETTING.public.md",
+    "characters": "characters/（公开）+ characters/_engine/（引擎层）",
+    "regions": "regions/（嵌套区域树, REGION.md 引擎版 + REGION.public.md 公开版）",
+    "storyArchitecture": "story_architecture/",
+    "seed": "seed.json",
+    "notice": "NOTICE.md"
+  },
+  "counts": {
+    "characters": 10,
+    "regions": 5,
+    "regionContainers": 0,
+    "interlocks": 0,
+    "conflicts": 5
+  },
+  "generatedBy": "tools/pack-import/import.js"
+}

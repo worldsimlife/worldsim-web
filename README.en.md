@@ -11,16 +11,17 @@
 - **Chat anytime — and what you say there counts** — beyond the main story, pull anyone close for a longer conversation whenever you like. Chat pauses world time, so it never costs you the plot, and it is the place to finish what the main story left unsaid; promises made in private, impressions left, relationships shifted all carry back into the main narrative, and what you lived through together, she remembers. The main story carries the plot, chat carries the conversation — switch rhythms freely; it is always the same person, the same world.
 - **Stills, album and light** — keep a still of a scene you love at the foot of its text, gathered into an album; the interface light follows place and in-world time — a platform at dawn, a piazza at dusk, a saloon deep at night.
 
-Two worlds ship with the repo: *Westworld* and *Malèna*. A world is a pack; swap the pack, swap the world. You can also turn your own story — or your SillyTavern character cards and lorebooks — into a world you can walk into.
+Three worlds ship with the repo: *Westworld*, *Malèna* and *Record of Lodoss War*. A world is a pack; swap the pack, swap the world. You can also turn your own story — or your SillyTavern character cards and lorebooks — into a world you can walk into.
 
-## The two bundled worlds
+## The three bundled worlds
 
 - **Westworld** (default): Delos's theme park. Angela receives you in the pure-white welcome hall, helps you choose hat, clothes and weapons, and sees you aboard train No. 39 into Sweetwater. The townspeople each have their desires, fears and loops — white hat or black? Gunslinger or gentleman?
 - **Malèna**: Castelcuto, a Sicilian town in 1941. You have just arrived in the piazza; every day Malèna crosses under the whole town's gaze, while desire, jealousy and gossip ferment among radio broadcasts, rationing and church bells.
+- **Record of Lodoss War**: the accursed island, battlefield of the gods. You arrive by ship at the harbor; squire Parn is the first to notice a stranger, while Deedlit the high elf gazes at the sea nearby — the party waits at the tavern table for one more companion.
 
 ## Samples
 
-Screenshots from actual play: the two bundled worlds first, then a world created fresh from the guide.
+Screenshots from actual play. Record of Lodoss War was created fresh with the one-line instruction "用 https://github.com/xinghui-muse/worldsim 创建罗德岛战记世界" and later folded into the repo.
 
 **Threshold** — each world's first sight: Westworld's pure-white welcome hall, where she remembers you; Sicily's piazza in 1941, where she crosses under the town's gaze.
 
@@ -65,7 +66,7 @@ Screenshots from actual play: the two bundled worlds first, then a world created
   <img src="docs/screenshots/westworld-album.jpg" width="32%" alt="Album tab: stills, baseline portraits and preset images" />
 </p>
 
-**A world of your own** — below is *Record of Lodoss War*, created fresh following the creation guide: a dusk harbor for its threshold, the party around a tavern table, a still generated at the end of the narration. Same engine, a different pack, another world.
+**A world of your own** — below is *Record of Lodoss War*, created fresh with the one-line instruction "用 https://github.com/xinghui-muse/worldsim 创建罗德岛战记世界" (create a Record of Lodoss War world with https://github.com/xinghui-muse/worldsim): a dusk harbor for its threshold, the party around a tavern table, a still generated at the end of the narration. Same engine, a different pack, another world.
 
 <p>
   <img src="docs/screenshots/lodoss-threshold.jpg" width="32%" alt="Lodoss threshold: Deedlit and Parn at the dusk harbor, looking toward the cursed island" />

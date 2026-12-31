@@ -58,9 +58,12 @@ function readingTime(text: string): number {
   return Math.max(1_100, 550 + text.length * 95);
 }
 
-// 顶栏中间标题不靠文字阴影衬托（显得脏）：采样近景素材顶部
-// 中央带（标题实际落点）的平均色，在深棕与奶油两色里取对比
-// 度高者——白厅用深字、暖色门廊用浅字，新角色素材自动生效。
+// 顶栏中间标题不靠文字阴影衬托（显得脏）：有近景素材时采样
+// 顶部中央带（标题实际落点）的平均色，在深棕与奶油两色里取
+// 对比度高者——白厅用深字、暖色门廊用浅字，新角色素材自动
+// 生效。采样是异步修正，首帧先用调用方按实际背景（backdrop
+// 亮度或场景主题明暗）同步定好的兜底色：没有表情套的角色
+// 永远不采样，兜底色就是最终色，不能停在写死的深棕上压深底。
 const TITLE_DARK = "#3d2f22";
 const TITLE_LIGHT = "#f8f1e2";
 const titleColorCache = new Map<string, string>();
@@ -72,14 +75,17 @@ function relativeLuminance(r: number, g: number, b: number): number {
   return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
 }
 function useTitleColor(neutralUrl: string | null, fallback: string): string {
-  const [color, setColor] = useState(
-    () => (neutralUrl ? titleColorCache.get(neutralUrl) : undefined) ?? fallback,
+  const [sampled, setSampled] = useState<string | null>(
+    () => (neutralUrl ? titleColorCache.get(neutralUrl) ?? null : null),
   );
   useEffect(() => {
-    if (!neutralUrl) { setColor(fallback); return; }
+    if (!neutralUrl) {
+      setSampled(null);
+      return;
+    }
     const cached = titleColorCache.get(neutralUrl);
     if (cached) {
-      setColor(cached);
+      setSampled(cached);
       return;
     }
     let alive = true;
@@ -113,17 +119,17 @@ function useTitleColor(neutralUrl: string | null, fallback: string): string {
             ? TITLE_DARK
             : TITLE_LIGHT;
         titleColorCache.set(neutralUrl, picked);
-        if (alive) setColor(picked);
+        if (alive) setSampled(picked);
       } catch {
-        // 采样失败就保持深字，不拿阴影兜底。
+        // 采样失败就保持兜底色，不拿阴影兜底。
       }
     };
     img.src = neutralUrl;
     return () => {
       alive = false;
     };
-  }, [neutralUrl, fallback]);
-  return color;
+  }, [neutralUrl]);
+  return sampled ?? fallback;
 }
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -212,10 +218,6 @@ export function ChatView({
     const n = parseInt(hex, 16);
     return relativeLuminance(n >> 16 & 255, n >> 8 & 255, n & 255) < 0.06;
   })();
-  const titleColor = useTitleColor(
-    packAssetUrl(packId, chat.expressions.neutral),
-    darkGlass ? TITLE_LIGHT : TITLE_DARK,
-  );
   const glassBg = darkGlass
     ? "linear-gradient(155deg, rgba(26,16,11,0.58), rgba(26,16,11,0.44))"
     : "linear-gradient(155deg, rgba(255,255,255,0.42), rgba(252,246,236,0.30))";
@@ -229,6 +231,21 @@ export function ChatView({
     day: journey.day, phase: journey.phase,
     location: journey.location, sceneTitle: journey.sceneTitle,
   });
+  // 直接压在舞台背景上的文字（顶栏标题、默认层大字/身份行、
+  // 表情行）跟实际背景同步成对定色，首帧即对：配了 backdrop
+  // 就按 backdrop 明暗（它就是背景，不随场景数据到达而变）；
+  // 没配 backdrop 时背景是场景主题渐变，按主题明暗成对，主题
+  // 切换时底与字一起变。不能拿场景主题的字色压 backdrop——
+  // 接待开场场景未到时主题可能是亮色，深字压深底先黑一下。
+  const sceneTheme = resolveSceneTheme(ui, scene.location, scene.phase);
+  const darkStage = chat.backdrop ? darkGlass : !sceneTheme.bright;
+  const stageDim = chat.backdrop
+    ? (darkGlass ? "#cdb693" : "#7d6a4c")
+    : (sceneTheme.vars as Record<string, string>)["--dim"];
+  const titleColor = useTitleColor(
+    packAssetUrl(packId, chat.expressions.neutral),
+    darkStage ? TITLE_LIGHT : TITLE_DARK,
+  );
   const [emotion, setEmotion] = useState<Emotion>("neutral");
   const [lines, setLines] = useState<string[]>([]);
   const [mood, setMood] = useState<"idle" | "waiting" | "speaking">("waiting");
@@ -736,6 +753,7 @@ export function ChatView({
         scene={scene}
         identity={identity}
         present={present}
+        darkBackdrop={chat.backdrop ? darkGlass : null}
       />
       {portraitOffer && !portraitUrl && journeyId && (
         <div className="absolute inset-x-0 top-[38svh] z-10 flex flex-col items-center px-8">
@@ -747,7 +765,7 @@ export function ChatView({
                 language={ui.language}
                 emotion={emotion}
                 overPortrait={false}
-                dimColor={(resolveSceneTheme(ui, scene.location, scene.phase).vars as Record<string, string>)["--dim"]}
+                dimColor={stageDim}
               />
             </div>
           )}
@@ -840,7 +858,7 @@ export function ChatView({
             language={ui.language}
             emotion={emotion}
             overPortrait={!!portraitUrl}
-            dimColor={(resolveSceneTheme(ui, scene.location, scene.phase).vars as Record<string, string>)["--dim"]}
+            dimColor={stageDim}
           />
         )}
 
@@ -969,7 +987,7 @@ export function ChatView({
                   : chat.inputPlaceholder}
                 enterKeyHint="send"
                 autoComplete="off"
-                className={`h-11 min-w-0 flex-1 rounded-full border-0! bg-transparent! pr-2 pl-4 text-base shadow-none! outline-none! focus:border-0! focus:shadow-none! focus:outline-none! focus-visible:outline-none! disabled:cursor-default disabled:opacity-100 ${darkGlass ? "text-[#f7ecd9] placeholder:text-[#cdb693]" : "text-[#453a2e] placeholder:text-[#8a7554]"}`}
+                className={`h-11 min-w-0 flex-1 rounded-full border-0! bg-transparent! pr-2 pl-4 text-base shadow-none! outline-none! focus:border-0! focus:shadow-none! focus:outline-none! focus-visible:outline-none! disabled:cursor-default disabled:opacity-100 ${darkGlass ? "text-[#f7ecd9] placeholder:text-[#cdb693]" : "text-[#453a2e] placeholder:text-[#6f5738]"}`}
               />
               {canStop ? (
                 <button
@@ -993,7 +1011,7 @@ export function ChatView({
                   className="grid h-11 w-11 shrink-0 place-items-center rounded-full transition-[background-color,color,transform] active:scale-95 disabled:cursor-default disabled:active:scale-100"
                   style={
                     !hasDraft || inputLocked
-                      ? { background: "rgba(120,100,76,0.08)", color: "#8a7f70" }
+                      ? { background: "rgba(120,100,76,0.08)", color: darkGlass ? "#b3a58c" : "#8a7f70" }
                       : { background: accent, color: onAccent }
                   }
                 >
@@ -1036,7 +1054,7 @@ export function ChatView({
               )}
               {messages.map((m) => (
                 <div key={m.id} className={m.role === "guest" ? "text-right" : "text-left"}>
-                  <p className="text-[11px] tracking-wide text-[#a08a68]">
+                  <p className="text-[11px] tracking-wide text-[#8a7554]">
                     {m.role === "guest" ? journey.guestName : (chat.displayName ?? chat.character)}
                     {" · "}{s.historyDayPhase(m.day, s.phase(m.phase), m.location)}
                   </p>
@@ -1130,27 +1148,29 @@ function ChatDefaultLayer({
   scene,
   identity,
   present,
+  darkBackdrop,
 }: {
   ui: PackUi;
   chat: ChatUi;
   scene: { day: number; phase: string; location: string; sceneTitle: string };
   identity: string;
   present: boolean;
+  /** 配了 backdrop 时它的明暗（背景就是它，字色与它成对）；
+   *  没配为 null，背景是场景主题渐变，字色用主题变量成对。 */
+  darkBackdrop: boolean | null;
 }) {
   const theme = resolveSceneTheme(ui, scene.location, scene.phase);
   const vars = theme.vars as Record<string, string>;
-  // 有 backdrop 时文字跟 backdrop 明暗成对定色，首帧即对，
-  // 不等场景数据到达再被主题色拖成先黑后白。
-  const backdropHex = /#([0-9a-f]{6})/i.exec(chat.backdrop ?? "")?.[1];
-  const darkBackdrop = backdropHex
-    ? relativeLuminance(
-        parseInt(backdropHex, 16) >> 16 & 255,
-        parseInt(backdropHex, 16) >> 8 & 255,
-        parseInt(backdropHex, 16) & 255,
-      ) < 0.18
-    : null;
-  const nameColor = darkBackdrop === null ? vars["--text"] : darkBackdrop ? "#f8f1e2" : "#3d2f22";
-  const dimColor = darkBackdrop === null ? vars["--dim"] : darkBackdrop ? "#cbb894" : "#655031";
+  const nameColor = darkBackdrop === null
+    ? vars["--text"]
+    : darkBackdrop ? TITLE_LIGHT : TITLE_DARK;
+  const subColor = darkBackdrop === null
+    ? vars["--dim"]
+    : darkBackdrop ? "#cdb693" : "#7d6a4c";
+  // 点缀优先角色标志色：主题 accent 随场景时段变，压在固定
+  // backdrop 上可能同色消失（如亮色主题的深蓝 accent 压深底）。
+  const accent = chat.accent ?? vars["--accent"];
+  const darkStage = darkBackdrop ?? !theme.bright;
   const name = chat.displayName ?? chat.character;
   const s = stringsFor(ui.language);
   const subline = present
@@ -1170,7 +1190,7 @@ function ChatDefaultLayer({
       <div
         className="absolute inset-0"
         style={{
-          background: `radial-gradient(ellipse 90% 55% at 50% 30%, ${vars["--accent"]}26, transparent 70%)`,
+          background: `radial-gradient(ellipse 90% 55% at 50% 30%, ${accent}26, transparent 70%)`,
         }}
       />
       <div className="relative flex h-full flex-col items-center px-8 pt-[16svh] text-center">
@@ -1178,11 +1198,11 @@ function ChatDefaultLayer({
           className="font-serif font-black leading-[1.15] tracking-wide [overflow-wrap:anywhere]"
           style={{
             color: nameColor,
-            opacity: 0.92,
+            opacity: 0.88,
             fontSize: "clamp(42px, 12vw, 76px)",
-            textShadow: theme.bright
-              ? "0 1px 0 rgba(255,255,255,0.35)"
-              : "0 2px 18px rgba(0,0,0,0.35)",
+            textShadow: darkStage
+              ? "0 2px 18px rgba(0,0,0,0.35)"
+              : "0 1px 0 rgba(255,255,255,0.35)",
           }}
         >
           {name}
@@ -1190,14 +1210,14 @@ function ChatDefaultLayer({
         {subline && (
           <p
             className="mt-4 max-w-md font-serif text-sm leading-relaxed tracking-widest"
-            style={{ color: dimColor }}
+            style={{ color: subColor }}
           >
             {subline}
           </p>
         )}
         <div
           className="mt-6 h-px w-16"
-          style={{ background: vars["--accent"], opacity: 0.55 }}
+          style={{ background: accent, opacity: 0.55 }}
         />
       </div>
     </div>
@@ -1245,6 +1265,7 @@ uniform float uBlink;
 uniform vec4 uEye1;
 uniform vec4 uEye2;
 uniform float uBandShift;
+uniform float uFit;
 
 float band(float v, float a, float b, float c, float d) {
   return smoothstep(a, b, v) * smoothstep(d, c, v);
@@ -1305,9 +1326,11 @@ void main() {
     gl_FragColor = vec4(col.rgb, 1.0);
     return;
   }
-  // 图外区域（仅顶边与左侧各一条窄带）：边缘像素向外延展渐糊，
-  // 与原图同源无痕；不做椭圆羽化（会在她周围形成光圈）。
-  float r = min(dist * 0.16, 0.09);
+  // 图外区域（手机 cover 时几乎不存在；桌面竖图两侧是宽带）：
+  // 边缘像素向外延展渐糊，与原图同源；不做椭圆羽化（会在她
+  // 周围形成光圈）。模糊半径随距离长大，宽带上金边/发丝这类
+  // 高对比边缘被真正糊开，不拉成横向丝线。
+  float r = min(dist * 0.9, 0.35);
   vec3 ext = texture2D(uTexTo, cuv).rgb * 4.0
     + texture2D(uTexTo, clamp(cuv + vec2(r, 0.0), vec2(0.0), vec2(1.0))).rgb * 2.0
     + texture2D(uTexTo, clamp(cuv - vec2(r, 0.0), vec2(0.0), vec2(1.0))).rgb * 2.0
@@ -1318,9 +1341,16 @@ void main() {
     + texture2D(uTexTo, clamp(cuv + vec2(r, -r), vec2(0.0), vec2(1.0))).rgb
     + texture2D(uTexTo, clamp(cuv + vec2(-r, -r), vec2(0.0), vec2(1.0))).rgb;
   ext /= 16.0;
-  ext = mix(ext, vec3(0.72, 0.63, 0.52), smoothstep(0.04, 0.65, dist) * 0.5);
+  // 离图越远越柔、越沉：整图入画时图下方是大片延展区，
+  // 压暗成背景影子，不让裙摆颜色拉成竖条纹；窄带延展
+  // （贴脸构图）dist 很小，几乎不受影响。
+  ext *= mix(1.0, 0.32, smoothstep(0.02, 0.30, dist));
   float inside = 1.0 - smoothstep(0.0, 0.025, dist);
-  gl_FragColor = vec4(mix(ext, col.rgb, inside), 1.0);
+  // 整图入画模式图外是大片区域：边缘延展只留一圈过渡，
+  // 再远淡出到 DOM 层同图虚化铺底，不拉丝。贴脸构图
+  // uFit=0，延展照常不透明补满窄带。
+  float alpha = mix(1.0, 1.0 - smoothstep(0.0, 0.055, dist), uFit);
+  gl_FragColor = vec4(mix(ext, col.rgb, inside), alpha);
 }
 `;
 
@@ -1439,6 +1469,7 @@ function ChatPerson({
       fade: uni("uFade"), breath: uni("uBreath"), breathLate: uni("uBreathLate"),
       sway: uni("uSway"), skirt: uni("uSkirt"), amp: uni("uAmp"), blink: uni("uBlink"),
       eye1: uni("uEye1"), eye2: uni("uEye2"), bandShift: uni("uBandShift"),
+      fit: uni("uFit"),
     };
     // 构图锚点按角色配置（缺省 Angela 实测值）：眨眼遮罩中心贴
     // 她的虹膜，分带跟着她的解剖位置走。
@@ -1448,6 +1479,9 @@ function ChatPerson({
     gl.uniform4f(u.eye1, eye1[0]!, eye1[1]!, eye1[2]!, eye1[3]!);
     gl.uniform4f(u.eye2, eye2[0]!, eye2[1]!, eye2[2]!, eye2[3]!);
     gl.uniform1f(u.bandShift, framing?.bandShift ?? 0);
+    gl.uniform1f(u.fit,
+      framing?.fitHeight != null && framing?.fitWidth != null &&
+      framing?.centerX != null && framing?.topRatio != null ? 1 : 0);
     gl.uniform1i(u.texA, 0);
     gl.uniform1i(u.texB, 1);
     gl.uniform1i(u.texC, 2);
@@ -1591,14 +1625,28 @@ function ChatPerson({
       const ch = parent?.clientHeight ?? 1;
       const sqW = Math.min(cw * 1.22, ch * 0.88);
       const framing = chat.framing;
-      const dispWpx = sqW * (framing?.widthRatio ?? (0.501 / 0.574));
-      const dispHpx = dispWpx * (framing?.aspect ?? (2368 / 1088));
+      const aspect = framing?.aspect ?? (2368 / 1088);
+      let dispWpx = sqW * (framing?.widthRatio ?? (0.501 / 0.574));
+      let dispHpx = dispWpx * aspect;
       const eyeX = (cw - sqW) / 2 + 0.571 * sqW;
       const eyeY = ch * (0.07 + (framing?.anchorShiftY ?? 0)) + 0.399 * sqW;
+      let ox = (eyeX - (framing?.eyeX ?? 0.537) * dispWpx) / cw;
+      let oy = (eyeY - (framing?.eyeY ?? 0.207) * dispHpx) / ch;
+      // 整图入画模式：素材本身是完整构图（3:4 半身像）时不再按
+      // 眼睛锚点放大贴脸——显示尺寸同时受视口高/宽上限约束，
+      // 整张图完整入画（腰带裙摆都在气泡上方），图外由 shader
+      // 边缘延展补满。手机与桌面同一套上限，构图一致。
+      if (
+        framing?.fitHeight != null && framing?.fitWidth != null &&
+        framing?.centerX != null && framing?.topRatio != null
+      ) {
+        dispHpx = Math.min(ch * framing.fitHeight, cw * framing.fitWidth * aspect);
+        dispWpx = dispHpx / aspect;
+        ox = framing.centerX - dispWpx / cw / 2;
+        oy = framing.topRatio;
+      }
       const dispW = dispWpx / cw;
       const dispH = dispHpx / ch;
-      const ox = (eyeX - (framing?.eyeX ?? 0.537) * dispWpx) / cw;
-      const oy = (eyeY - (framing?.eyeY ?? 0.207) * dispHpx) / ch;
 
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, baseTex[0] ?? texTo);
@@ -1654,21 +1702,33 @@ function ChatPerson({
   const widthRatio = framing?.widthRatio ?? (0.501 / 0.574);
   const aspect = framing?.aspect ?? (2368 / 1088);
   const anchorShiftY = framing?.anchorShiftY ?? 0;
-  const staticStyle = {
-    width: `calc(min(122vw, 88svh) * ${widthRatio})`,
-    left: `calc(50% - min(122vw, 88svh) / 2 + min(122vw, 88svh) * 0.571 - min(122vw, 88svh) * ${widthRatio} * ${framing?.eyeX ?? 0.537})`,
-    top: `calc(${(0.07 + anchorShiftY) * 100}svh + min(122vw, 88svh) * 0.399 - min(122vw, 88svh) * ${widthRatio} * ${aspect} * ${framing?.eyeY ?? 0.207})`,
-  };
+  // 整图入画模式与 shader 同公式：高受 fitHeight、宽受 fitWidth
+  // 双上限，中心与顶边按视口比例落点，整张图完整入画。
+  const fitMode =
+    framing?.fitHeight != null && framing?.fitWidth != null &&
+    framing?.centerX != null && framing?.topRatio != null;
+  const staticStyle = fitMode
+    ? {
+        width: `min(${framing.fitWidth! * 100}vw, calc(${framing.fitHeight! * 100}svh / ${aspect}))`,
+        left: `${framing.centerX! * 100}%`,
+        top: `${framing.topRatio! * 100}svh`,
+        transform: "translateX(-50%)",
+      }
+    : {
+        width: `calc(min(122vw, 88svh) * ${widthRatio})`,
+        left: `calc(50% - min(122vw, 88svh) / 2 + min(122vw, 88svh) * 0.571 - min(122vw, 88svh) * ${widthRatio} * ${framing?.eyeX ?? 0.537})`,
+        top: `calc(${(0.07 + anchorShiftY) * 100}svh + min(122vw, 88svh) * 0.399 - min(122vw, 88svh) * ${widthRatio} * ${aspect} * ${framing?.eyeY ?? 0.207})`,
+      };
   return (
     <div className="absolute inset-0" aria-hidden="true">
       {/* 静态回退（无 WebGL / 减少动效 / 纹理加载中）：同一张竖图
           按与 shader 相同的人脸锚点公式定位，虚化放大层填顶边窄带。 */}
-      {neutralUrl && !glActive && (
+      {neutralUrl && (!glActive || fitMode) && (
         <img
           src={neutralUrl}
           alt=""
           className="absolute inset-0 h-full w-full scale-110 object-cover"
-          style={{ filter: "blur(34px) brightness(0.97) saturate(1.02)" }}
+          style={{ filter: `blur(34px) brightness(${fitMode ? 0.82 : 0.97}) saturate(1.02)` }}
         />
       )}
       {staticUrl && !glActive && (

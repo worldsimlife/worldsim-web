@@ -69,7 +69,12 @@ export interface ChatUi {
    *  素材高宽比（缺省 Angela 竖图 2368/1088；接近方形的半身图
    *  如玛莲娜 1010×1177 就填 1177/1010，绝不拉伸人物凑竖幅）；
    *  anchorShiftY 把眼睛锚点整体上下移（视口高比例，负值上提，
-   *  给半身图留出头顶呼吸又不让气泡碰脸）。 */
+   *  给半身图留出头顶呼吸又不让气泡碰脸）。
+   *  整图入画模式（素材本身就是完整构图、如 3:4 半身像时用）：
+   *  fitHeight/fitWidth 给显示高/宽的视口上限（比例），centerX
+   *  是图中心横向落点（视口宽比例），topRatio 是图顶边落点
+   *  （视口高比例）；四者齐备时整张图按真实比例完整入画、
+   *  不再按眼睛锚点放大贴脸，eyeX/eyeY 只留作眨眼与分带参照。 */
   framing?: {
     eyeX: number;
     eyeY: number;
@@ -78,6 +83,10 @@ export interface ChatUi {
     blinkEyes: [number, number, number, number][];
     aspect?: number;
     anchorShiftY?: number;
+    fitHeight?: number;
+    fitWidth?: number;
+    centerX?: number;
+    topRatio?: number;
   };
   /** 聊天底色（CSS background）：与近景原图背景同调，原图背景
    *  本就虚化，不叠场景虚化层。缺省回落暖灰渐变。 */
