@@ -10,6 +10,10 @@ import { languageOf, outputLanguageDirective } from './language.js';
 import {
   ensureTension, tensionMainSystemLines, tensionStateLines,
 } from './tension.js';
+import {
+  correctionEnabled, ensureCorrection, dueCorrection,
+  correctionBeatLines, correctionBlankLines, correctionSystemLine,
+} from './correction.js';
 
 /** The 循环注册 section of an engine archive — the only engine-archive
  *  excerpt fed, and only for focal characters (registration + reset rules
@@ -46,15 +50,27 @@ function focalRegion(seed, location) {
  */
 export function buildPrompt(state, seed, playerAction) {
   ensureTension(state, seed);
+  ensureCorrection(state, seed);
   const reception = seed?.pack?.reception ?? null;
   const due = dueInterlocks(state, seed);
-  const focal = new Set(state.present ?? []);
-  if (state.phase === 'reception' && reception?.character) focal.add(reception.character);
-  for (const node of due) for (const name of node.characters) focal.add(name);
+  // One world beat per turn: dueCorrection defers to a due interlock.
+  const correctionBeat = dueCorrection(state, seed);
+  // The journey's cast is who its state carries. A character added to
+  // the pack after this journey began is not in it — she neither
+  // enters the roster nor becomes focal when named, so stored
+  // journeys keep playing the world they started in.
+  const inJourney = (name) => !!state.characters?.[name];
+  const focal = new Set((state.present ?? []).filter(inJourney));
+  if (state.phase === 'reception' && reception?.character
+    && inJourney(reception.character)) focal.add(reception.character);
+  for (const node of due) {
+    for (const name of node.characters) if (inJourney(name)) focal.add(name);
+  }
   // Whoever the player names (by canonical name or pack alias) is focal:
   // their full public archive must be in the room when they are addressed.
   if (typeof playerAction === 'string' && playerAction.trim()) {
     for (const c of seed?.characters ?? []) {
+      if (!inJourney(c.name)) continue;
       if (aliasesOf(c).some((a) => a.length >= 2 && playerAction.includes(a))) {
         focal.add(c.name);
       }
@@ -80,6 +96,7 @@ export function buildPrompt(state, seed, playerAction) {
     '- 文风：句子以肯定陈述推进，情绪落在动作、物件与停顿上；对白一人一腔，潜台词优先。界面选项每轮给 3 条形态不同的建议（观察、交谈、移动、等待、亲近、离开按情境取）。',
     '- 服饰与随身是自由混搭的状态，身份只是默认模板；装扮变化时在结算里给出此刻完整装扮清单整表替换（每件一个短语），并用 basis 逐字引用叙事原句。场景物品用原名，转移跟着剧情发生；已在某人身上/手里的物品归其随身，不再列入场景。承诺只在人物真正许诺时入账。',
     ...(tiers ? ['- 自主性档位依次为脚本、漂移、觉醒、变质。'] : []),
+    ...(correctionEnabled(seed) ? [correctionSystemLine(seed)] : []),
     ...tensionMainSystemLines({ autonomyTiers: tiers }),
     ...(state.phase === 'reception'
       ? [
@@ -122,7 +139,7 @@ export function buildPrompt(state, seed, playerAction) {
   }
 
   const roster = (seed?.characters ?? [])
-    .filter((c) => !focal.has(c.name))
+    .filter((c) => inJourney(c.name) && !focal.has(c.name))
     .map((c) => `${c.name}${c.identity ? `（${c.identity}）` : ''}`);
   if (roster.length) lines.push('', `【世界中的其他人物】${roster.join('；')}`);
 
@@ -294,6 +311,11 @@ export function buildPrompt(state, seed, playerAction) {
       lines.push(`- ${node.id}：${node.characters.join('、')}——${node.description ?? ''}`);
     }
   }
+
+  // Correction beat due this turn (world fact, like an interlock
+  // node) and any deep-adjustment blank from last night.
+  lines.push(...correctionBlankLines(state, seed));
+  lines.push(...correctionBeatLines(correctionBeat));
 
   // Recent plot tail: last two turns, capped — continuity靠具体事实，
   // 更早的承接靠记忆与状态账。

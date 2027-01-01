@@ -42,9 +42,10 @@ export interface UiState {
   chatTarget?: { journeyId: string; character: string } | null;
   /** 世界抽屉开没开、停在哪个页签（按旅程）。 */
   worldDrawer?: { journeyId: string; open: boolean; tab: string };
-  /** 接待输入框未发草稿、接待中聊聊浮层开没开。 */
+  /** 接待输入框未发草稿、接待中聊聊浮层开没开、和谁聊。 */
   receptionDraft?: string;
   receptionChatOpen?: boolean;
+  receptionChatTarget?: string | null;
   /** 聊聊输入框未发草稿，按会话键（旅程或接待 + 角色）。 */
   chatDraft?: { key: string; text: string };
   /** 已发出、回复还没落地的聊聊，按会话键。回复落地/失败/超时即清。 */
@@ -129,6 +130,11 @@ export function parseUiState(raw: string | null): UiState | null {
   }
   if (typeof parsed.receptionChatOpen === "boolean") {
     state.receptionChatOpen = parsed.receptionChatOpen;
+  }
+  if (str(parsed.receptionChatTarget)) {
+    state.receptionChatTarget = parsed.receptionChatTarget as string;
+  } else if (parsed.receptionChatTarget === null) {
+    state.receptionChatTarget = null;
   }
   const chatDraft = parsed.chatDraft;
   if (isRecord(chatDraft) && str(chatDraft.key) && typeof chatDraft.text === "string") {

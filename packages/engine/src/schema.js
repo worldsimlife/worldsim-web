@@ -1,5 +1,6 @@
 import { TIERS, autonomyTiersEnabled } from './constants.js';
 import { TENSION_SHIFT_SCHEMA } from './tension.js';
+import { correctionEnabled, CORRECTION_OUTCOMES } from './correction.js';
 
 const stringArray = { type: 'array', items: { type: 'string' } };
 
@@ -12,6 +13,7 @@ const stringArray = { type: 'array', items: { type: 'string' } };
  */
 export function settlementSchema(seed) {
   const tiers = autonomyTiersEnabled(seed);
+  const correction = correctionEnabled(seed);
   return {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   title: 'WorldSimSettlement',
@@ -86,6 +88,15 @@ export function settlementSchema(seed) {
             type: 'string',
             description: '服饰/随身变化的剧情依据：逐字引用本幕 narration 中的原句，否则闸门拒绝落账。',
           },
+          ...(correction
+            ? {
+                correctionOutcome: {
+                  type: 'string',
+                  enum: CORRECTION_OUTCOMES,
+                  description: '仅本幕有到期校正拍时报：她对校正的回应——顺从回到原轨，躲过表面顺从心里没回去，抵抗的根在她自己的欲望里（玩家胁迫不算抵抗）。basis 逐字引用 narration 中她回应的原句。偏离与压力防御的校正落账由代码执行。',
+                },
+              }
+            : {}),
           ...(tiers
             ? {
                 tierUp: {

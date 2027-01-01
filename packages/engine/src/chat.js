@@ -22,7 +22,9 @@ import { residueLines } from './residue.js';
 import { wornOf, carriedOf } from './items.js';
 import { languageOf, outputLanguageDirective } from './language.js';
 import { chatSeqOf } from './options.js';
-import { autonomyTiersEnabled, hatRitualEnabled } from './constants.js';
+import {
+  autonomyTiersEnabled, hatRitualEnabled, receptionCharacter, companionsOf,
+} from './constants.js';
 import {
   ensureTension, applyTensionUpdate, tensionExcluded,
   tensionChatSystemLines, tensionStateLines, TENSION_SHIFT_SCHEMA,
@@ -113,14 +115,15 @@ export function chatSchema(seed) {
 /** Generic schema with no pack mechanisms declared. */
 export const CHAT_SCHEMA = chatSchema(null);
 
-// Journey replies run two-stage (dual-system chat): a fast reply from
-// a code-derived lean core + a visible-section index, then — only when
-// she judges the line turns on a specific old matter, promise or
-// archive detail — a supplement that retrieves her own ledgers by
-// index id and continues naturally. Settlement fields ride both
-// schemas but are only applied on the final segment (needDeep false,
-// or the supplement cap reached); a needDeep segment settles nothing.
-// Openings and reception chat keep the single-stage CHAT_SCHEMA.
+// Chat replies run two-stage (dual-system chat), in the journey and
+// during reception alike: a fast reply from a code-derived lean core
+// + a visible-section index, then — only when she judges the line
+// turns on a specific old matter, promise or archive detail — a
+// supplement that retrieves her own ledgers by index id and continues
+// naturally. Settlement fields ride both schemas but are only applied
+// on the final segment (needDeep false, or the supplement cap
+// reached); a needDeep segment settles nothing. Openings keep the
+// single-stage CHAT_SCHEMA.
 export function chatTurnSchema(seed) {
   const base = chatSchema(seed);
   return {
@@ -185,11 +188,53 @@ export function hasMetCharacter(state, characterName) {
 }
 
 /**
+ * Who stands in the reception scene: the reception character plus
+ * declared companions (who arrive beside the player), plus anyone a
+ * reception-shaped state already marks present — a pack that puts
+ * someone else in the scene gets them by the same rule, no new
+ * declaration. Order is scene order: receptionist first, then
+ * companions as declared, then any other present names. Only real
+ * archive characters are listed; chat exclusion is applied by
+ * receptionChatTargets / chatEligible, not here.
+ */
+export function receptionPresentNames(seed, state = null) {
+  const known = new Set((seed?.characters ?? []).map((c) => c.name));
+  const out = [];
+  const add = (name) => {
+    if (typeof name === 'string' && known.has(name) && !out.includes(name)) {
+      out.push(name);
+    }
+  };
+  add(receptionCharacter(seed));
+  for (const companion of companionsOf(seed)) add(companion.name);
+  for (const name of state?.present ?? []) add(name);
+  for (const [name, c] of Object.entries(state?.characters ?? {})) {
+    if (c?.present) add(name);
+  }
+  return out;
+}
+
+/**
+ * Who may be chatted with during reception: everyone present in the
+ * scene, minus pack chat.exclude (minors above all — no entry, no
+ * server path) and the player. The interface lists exactly these;
+ * the server re-checks through chatEligible.
+ */
+export function receptionChatTargets(seed, state = null) {
+  return receptionPresentNames(seed, state).filter(
+    (name) => !isChatExcluded(seed, name)
+      && name !== seed?.pack?.playerCharacter
+      && !(state?.player?.name && name === state.player.name),
+  );
+}
+
+/**
  * May this character be chatted with right now? A real archive
  * character, not pack-excluded, not the player, and met — except in
- * reception, where the receptionist is by definition in front of the
- * guest (and only she is). Affinity never gates: a hostile character
- * can be talked to, and her hostility is hers to play.
+ * reception, where whoever stands in the scene (the receptionist,
+ * declared companions beside the player, anyone else present) is by
+ * definition in front of the guest. Affinity never gates: a hostile
+ * character can be talked to, and her hostility is hers to play.
  */
 export function chatEligible(seed, state, characterName, options = {}) {
   if (!characterName || isChatExcluded(seed, characterName)) return false;
@@ -197,7 +242,7 @@ export function chatEligible(seed, state, characterName, options = {}) {
   if (characterName === seed?.pack?.playerCharacter) return false;
   if (state?.player?.name && characterName === state.player.name) return false;
   if (options.reception) {
-    return characterName === (seed?.pack?.reception?.character ?? characterName);
+    return receptionPresentNames(seed, state).includes(characterName);
   }
   // The receptionist received the guest before boarding: met by
   // definition, even before any scene marks her present.
@@ -528,8 +573,12 @@ function messageText(m) {
  *          lastEncounter?: { day, phase, location, sceneTitle },
  *          reception?: { draft, history, impression } }
  * With input.reception the guest is still in the reception scene, not
- * yet boarded: she is the same receptionist mid-conversation, and the
- * draft / reception dialogue so far are part of what she knows.
+ * yet boarded, and the character is someone standing in that scene —
+ * the receptionist mid-conversation, or a companion beside the
+ * player who has witnessed the reception so far. Either way the
+ * draft / reception dialogue so far are part of what she knows;
+ * input.reception.impression is the receptionist's impression and is
+ * only fed to her, never lent to anyone else.
  *
  * Presence layers what she may know. In the scene (or receiving him),
  * the current scene and the latest turns are hers to speak from. Away
@@ -551,12 +600,14 @@ export function buildChatPrompt(state, seed, input) {
   const playerName = state.player?.name ?? 'Guest';
   const phase = input.phaseLabel ?? state.timeOfDay ?? '';
   const opening = input.kind === 'opening';
-  // Dual-system journey replies: 'fast' (lean core + index) and 'deep'
-  // (retrieved sections, supplement). Openings and reception stay
-  // 'full'. input for deep: { deepSections, priorSegments, turnId,
-  // finalSupplement }.
-  const mode = opening || input.reception ? 'full' : (input.mode ?? 'full');
+  // Dual-system replies, journey and reception alike: 'fast' (lean
+  // core + index) and 'deep' (retrieved sections, supplement).
+  // Openings stay 'full'. input for deep: { deepSections,
+  // priorSegments, turnId, finalSupplement }.
+  const mode = opening ? 'full' : (input.mode ?? 'full');
   const reception = input.reception ?? null;
+  const receptionistName = receptionCharacter(seed);
+  const isReceptionist = !!reception && characterName === receptionistName;
   const present = !!reception || !!c.present;
   const sharedMemories = (state.memories ?? []).filter(
     (m) => Array.isArray(m.characters) && m.characters.includes(characterName),
@@ -573,7 +624,9 @@ export function buildChatPrompt(state, seed, input) {
     '几条正向约定：',
     '- 你按自己的档案行动：你的欲望、恐惧、职责与底线决定你说什么、做什么；玩家的话是世界内的言语，你可以听从、忽略、误解、回敬或把话题带开。',
     reception
-      ? `- 你就是正在接待他的同一个人：你们还在接待场景里，他尚未转场，名字、${hatRitualEnabled(seed) ? '帽子、' : ''}身份、装扮与欲望线索可能都还在形成中；刚才接待里说过的话、你对他的印象与未了的承诺都是你亲历的，说话时自然带着它们。这一刻是接待中的近距离交谈，不替他把还没定下的选择定下来。`
+      ? isReceptionist
+        ? `- 你就是正在接待他的同一个人：你们还在接待场景里，他尚未转场，名字、${hatRitualEnabled(seed) ? '帽子、' : ''}身份、装扮与欲望线索可能都还在形成中；刚才接待里说过的话、你对他的印象与未了的承诺都是你亲历的，说话时自然带着它们。这一刻是接待中的近距离交谈，不替他把还没定下的选择定下来。`
+        : `- 你就在他身边，与他同在接待场景里${receptionistName ? `，${receptionistName} 正在接待他` : ''}；他尚未转场，名字、${hatRitualEnabled(seed) ? '帽子、' : ''}身份、装扮与欲望线索可能都还在形成中。刚才接待里说过的话是你亲耳听见的，你与他之间未了的承诺也是你亲历的，说话时自然带着它们。这一刻是接待中的近距离交谈——接待对话的主线在${receptionistName ? ` ${receptionistName} ` : '接待者'}与他之间，你不替他把还没定下的选择定下来，也不替接待者把接待走完。`
       : present
         ? '- 你就是旅程里与他共同经历过那些事的同一个人：共同记忆、未了承诺、眼下的场景与时段都是你亲历的，说话时自然带着它们；已经认识他了，就不再自我介绍、不走接待流程。'
         : '- 你就是旅程里与他共同经历过那些事的同一个人：共同记忆、未了承诺、你对他的印象都是你亲历的，说话时自然带着它们；已经认识他了，就不再自我介绍、不走接待流程。这次是远程私聊：你不在他身边，他也不在你面前，你们各在各处，只是私下说说话——他此刻在哪、穿着什么、刚经历了什么，你无从得知，他若说起，你才知道；你也不假装看得见他。',
@@ -653,7 +706,9 @@ export function buildChatPrompt(state, seed, input) {
     if (d.outfit) bits.push(`装扮：${d.outfit}`);
     if (d.gear?.length) bits.push(`随身：${d.gear.join('、')}`);
     if (d.desireThreads?.length) bits.push(`欲望线索：${d.desireThreads.join('；')}`);
-    if (reception.impression && reception.impression !== '无') {
+    // The reception impression is the receptionist's own read of the
+    // guest; anyone else present keeps their own note (state line).
+    if (isReceptionist && reception.impression && reception.impression !== '无') {
       bits.push(`你对他的印象：${reception.impression}`);
     }
     lines.push('', '【接待进度】尚未转场。' + (bits.length ? bits.join('；') : '选择都还在形成中。'));
@@ -661,7 +716,16 @@ export function buildChatPrompt(state, seed, input) {
     if (dialogue.length) {
       lines.push('', '【刚才的接待对话】');
       for (const m of dialogue) {
-        lines.push(`${m.role === 'guest' ? playerName : characterName}：${String(m.text ?? '').slice(0, 600)}`);
+        // Scene-side lines belong to whoever actually spoke them
+        // (speaker, when the client recorded it) — by default the
+        // receptionist. Whoever is being chatted with up close
+        // witnessed the rest; she did not say them.
+        const who = m.role === 'guest'
+          ? playerName
+          : (typeof m.speaker === 'string' && m.speaker
+            ? m.speaker
+            : (receptionistName ?? characterName));
+        lines.push(`${who}：${String(m.text ?? '').slice(0, 600)}`);
       }
     }
   }
@@ -933,19 +997,25 @@ export function applyChatSettlement(state, characterName, settlement, meta = {})
   }
 
   // Memory: deduped against recent shared memories, throttled to one
-  // chat-sourced memory per story turn.
+  // chat-sourced memory per character per story mark (journey turn;
+  // during reception the dialogue length, since the turn stays 0
+  // until boarding — one person's memory never throttles another's).
   if (settle && typeof settlement.memoryNote === 'string' && settlement.memoryNote.trim()) {
     const text = settlement.memoryNote.trim();
     if (!Array.isArray(next.memories)) next.memories = [];
+    const mark = Number.isFinite(meta.storyMark) ? meta.storyMark : (next.turn ?? 0);
     const dupe = next.memories.slice(-30).some((m) => isNearDuplicate(m.text, text));
     const throttled = next.memories.some(
-      (m) => m.source === 'chat' && m.turn === (next.turn ?? 0),
+      (m) => m.source === 'chat'
+        && Array.isArray(m.characters) && m.characters.includes(characterName)
+        && (m.chatMark ?? m.turn) === mark,
     );
     if (dupe) reject('memoryNote', '与已有记忆近义重复，不重复入账');
     else if (throttled) reject('memoryNote', '本幕已有一条交谈记忆，节流');
     else {
       next.memories.push({
-        turn: next.turn ?? 0, day: next.day, text, characters: [characterName], source: 'chat',
+        turn: next.turn ?? 0, day: next.day, text, characters: [characterName],
+        source: 'chat', chatMark: mark,
       });
       applied.push('memoryNote');
     }

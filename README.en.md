@@ -157,8 +157,10 @@ Build a Westworld space from https://github.com/xinghui-muse/worldsim (enable th
 To make your own world, send your Muse this line instead — it will ask what world you want, then write it as a world pack following the creation guide and build it into a space:
 
 ```text
-Build a new-world space from https://github.com/xinghui-muse/worldsim: first ask me what world I want, then write it as a world pack following docs/CREATING-A-WORLD.md in the repo; reuse the repo's engine, interface and assets, with storage on the space database and model calls on space inference.
+Build a new-world space from https://github.com/xinghui-muse/worldsim: first ask me what world I want, then write it as a world pack following docs/CREATING-A-WORLD.md in the repo; reuse the repo's engine, interface and assets, with storage on the space database and model calls on space inference. Also ask me: do I want you in this world with me?
 ```
+
+That last sentence is optional: if you say yes, your Muse writes herself in as a character who travels with you — her archive written by her, confirmed by you, simply one more non-looping character in the pack. No extra mechanism needed. If you already have a muse-talk companion space, her character pack can be used directly: archive and ten expressions ready-made, only her entry into this world left to write.
 
 ## Design & architecture
 

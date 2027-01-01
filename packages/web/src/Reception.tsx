@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
-import { scopedStorageKey, type PackUi } from "./pack-ui";
+import { chatUiFor, scopedStorageKey, type PackUi } from "./pack-ui";
 import { packAssetUrl } from "./pack-assets";
 import { ChatView } from "./Chat";
 import { stringsFor } from "./i18n";
@@ -13,7 +13,15 @@ const FIELDS = actionFields<typeof Actions>();
 
 type TurnResult = ApiResponse<typeof api, "receptionTurn">;
 type Draft = TurnResult["draft"];
-type Message = { role: "receptionist" | "guest"; text: string };
+type Message = {
+  role: "receptionist" | "guest";
+  text: string;
+  /** 场景侧这句实际是谁说的（canonical name）；null 是纯叙事/行动
+   *  演出。旧存档没有这个字段，就是接待者说的。玩家的话可以是
+   *  对同行者说的，接待者也可以不接。 */
+  speaker?: string | null;
+  speakerLabel?: string | null;
+};
 
 type ReceptionUi = PackUi["reception"];
 
@@ -105,7 +113,12 @@ function loadSession(ui: PackUi): Session {
         angela?: LegacyReception;
         legacyAngela?: LegacyReception;
         stage?: string;
-        messages?: { role: string; text: string }[];
+        messages?: {
+          role: string;
+          text: string;
+          speaker?: string | null;
+          speakerLabel?: string | null;
+        }[];
         draft?: Partial<Draft> & { desire?: string };
       };
       if (Array.isArray(parsed.messages) && parsed.messages.length > 0 && parsed.draft) {
@@ -134,6 +147,10 @@ function loadSession(ui: PackUi): Session {
           messages: (rest.messages ?? []).map((m) => ({
             role: m.role === "guest" ? "guest" as const : "receptionist" as const,
             text: m.text,
+            ...(m.speaker !== undefined ? { speaker: m.speaker } : {}),
+            ...(m.speakerLabel !== undefined
+              ? { speakerLabel: m.speakerLabel }
+              : {}),
           })),
           legacyReception: rest.legacyReception ?? legacyAngela ?? angela,
         };
@@ -158,9 +175,13 @@ const MessageView = memo(function MessageView({
   speakerName: string;
 }) {
   if (message.role === "receptionist") {
+    const label =
+      message.speakerLabel === undefined ? speakerName : message.speakerLabel;
     return (
       <div className={`scroll-mt-6 ${latest ? "fade-up" : ""}`} data-message-index={index}>
-        <p className="text-[11px] font-bold tracking-[0.35em] text-[var(--rc-accent)]">{speakerName}</p>
+        {label && (
+          <p className="text-[11px] font-bold tracking-[0.35em] text-[var(--rc-accent)]">{label}</p>
+        )}
         {message.text.split(/\n\s*\n/).map((para, pi) => (
           <p key={pi} className="mt-2 font-serif text-[16px] leading-[1.95]">
             {para.trim()}
@@ -183,12 +204,16 @@ const MessageView = memo(function MessageView({
 export function ReceptionView({
   ui,
   packId,
+  chatTargets = [],
   restoreChat,
   onBack,
   onDone,
 }: {
   ui: PackUi;
   packId: string;
+  /** 接待场景里在场且可聊的人（服务端按在场+exclude 算好下发）：
+   *  接待者与同行者。一位直接进，多位点开选人，没有就不显示入口。 */
+  chatTargets?: string[];
   restoreChat?: boolean;
   onBack: () => void;
   onDone: (id: string) => void;
@@ -208,18 +233,33 @@ export function ReceptionView({
   // 长聊只渲染最近一窗消息，向上翻分段补更早的并保持阅读位置；
   // 发送给服务端的历史本就只带最近 24 条。
   const [visibleCount, setVisibleCount] = useState(30);
-  // 聊聊浮层开合只在重载恢复时套用存档，主动进来默认关闭。
-  const [chatOpen, setChatOpen] = useState(
-    restoreChat ? (savedUi?.receptionChatOpen ?? false) : false,
-  );
+  // 聊聊浮层开合与对象只在重载恢复时套用存档，主动进来默认
+  // 关闭。存档对象不在当前在场名单里（旧存档/名单变化）就回落
+  // 到默认位或名单首位，不打开一个不在场的人。
+  const [chatTarget, setChatTarget] = useState<string | null>(() => {
+    if (!restoreChat) return null;
+    const saved = savedUi?.receptionChatTarget;
+    if (saved && chatTargets.includes(saved)) return saved;
+    if (savedUi?.receptionChatOpen) {
+      return chatTargets.includes(ui.chat.character)
+        ? ui.chat.character
+        : (chatTargets[0] ?? null);
+    }
+    return null;
+  });
+  const [chatMenuOpen, setChatMenuOpen] = useState(false);
+  const chatOpen = chatTarget !== null;
   useEffect(() => {
     saveUiState(ui.storagePrefix, { receptionDraft: input });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [input]);
   useEffect(() => {
-    saveUiState(ui.storagePrefix, { receptionChatOpen: chatOpen });
+    saveUiState(ui.storagePrefix, {
+      receptionChatOpen: chatOpen,
+      receptionChatTarget: chatTarget,
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatOpen]);
+  }, [chatOpen, chatTarget]);
   const [confirmRestart, setConfirmRestart] = useState(false);
   const topSentinelRef = useRef<HTMLDivElement>(null);
   const positionedRef = useRef(false);
@@ -355,7 +395,11 @@ export function ReceptionView({
       api.receptionTurn({
         message: vars.message,
         // 只带最近一窗对话；更早的上下文在服务端记忆与欲望线索里。
-        history: vars.history.slice(-24).map((m) => ({ role: m.role, text: m.text.slice(0, 1500) })),
+        history: vars.history.slice(-24).map((m) => ({
+          role: m.role,
+          text: m.text.slice(0, 1500),
+          speaker: m.speaker ?? undefined,
+        })),
         turnCount: vars.turnCount,
         turnId: vars.turnId,
         draft,
@@ -370,7 +414,21 @@ export function ReceptionView({
           ? s
           : {
               ...s,
-              messages: [...s.messages, { role: "receptionist", text: data.reply }],
+              messages: [
+                ...s.messages,
+                {
+                  role: "receptionist",
+                  text: data.reply,
+                  // 旧结果重放没有 speaker 字段：那是接待者说的，
+                  // 标签照旧；新结果 null 是纯叙事/行动，无标签。
+                  ...(data.speaker !== undefined
+                    ? {
+                        speaker: data.speaker,
+                        speakerLabel: data.speakerLabel ?? null,
+                      }
+                    : {}),
+                },
+              ],
               draft: data.draft,
               sessionId: data.sessionId,
               legacyReception: undefined,
@@ -417,6 +475,7 @@ export function ReceptionView({
           history: messages.slice(-12).map((m) => ({
             role: m.role,
             text: m.text.slice(0, 1500),
+            speaker: m.speaker ?? undefined,
           })),
           impression: session.impression,
         },
@@ -482,16 +541,20 @@ export function ReceptionView({
         gear: draft.gear,
         gearExcluded: draft.gearExcluded,
         desireThreads: draft.desireThreads,
-        // 接待主对话全量原文随旅程落库，编年史里是序章一章；
-        // 近距离聊聊有自己的记录，不混进来。本地会话仍在
-        // 转场成功后才清，失败不丢原文。
-        prologueMessages: session.messages,
         receptionSessionId: session.sessionId,
         // 旧会话未经新一轮对话直接转场时的一次性兼容。
         receptionistAffinity: session.sessionId ? undefined : session.legacyReception?.affinity,
         receptionistDeviation: session.sessionId ? undefined : session.legacyReception?.deviation,
         receptionistTier: session.sessionId ? undefined : session.legacyReception?.tier,
         receptionMemories: session.sessionId ? [] : (session.legacyReception?.memories ?? []),
+        // 接待主对话全量原文随旅程落库，成编年史的序章；近距离
+        // 聊聊不在 messages 里，不混入。本地会话在 onSuccess 才清，
+        // 转场失败原文还在。
+        prologueMessages: messages.map((m) => ({
+          role: m.role,
+          text: m.text,
+          speaker: m.speaker ?? undefined,
+        })),
       }),
     onSuccess: (detail) => {
       try {
@@ -500,7 +563,7 @@ export function ReceptionView({
       } catch {
         /* ignore */
       }
-      saveUiState(ui.storagePrefix, { receptionDraft: "", receptionChatOpen: false });
+      saveUiState(ui.storagePrefix, { receptionDraft: "", receptionChatOpen: false, receptionChatTarget: null });
       void queryClient.invalidateQueries({ queryKey: ["journey", detail.journey.id], refetchType: "none" });
       queryClient.setQueryData(["journey", detail.journey.id], detail);
       void queryClient.invalidateQueries({ queryKey: ["home"], refetchType: "none" });
@@ -555,6 +618,8 @@ export function ReceptionView({
 
   function resetReception() {
     setConfirmRestart(false);
+    setChatTarget(null);
+    setChatMenuOpen(false);
     setSession(openingSession(rc));
     setError("");
     setInput("");
@@ -587,15 +652,48 @@ export function ReceptionView({
             {ui.backLabel}
           </button>
           <p className="hidden text-[11px] tracking-[0.35em] text-[var(--rc-dim)] sm:block">{rc.wordmark}</p>
-          <span className="flex shrink-0 items-center gap-4">
-            <button
+          <span className="relative flex shrink-0 items-center gap-4">
+            {chatTargets.length > 0 && (
+              <button
                 type="button"
-                onClick={() => setChatOpen(true)}
+                aria-haspopup={chatTargets.length > 1 ? "menu" : undefined}
+                aria-expanded={chatTargets.length > 1 ? chatMenuOpen : undefined}
+                onClick={() => {
+                  const only = chatTargets[0];
+                  if (chatTargets.length === 1 && only) {
+                    setChatTarget(only);
+                  } else {
+                    setChatMenuOpen((open) => !open);
+                  }
+                }}
                 disabled={waiting || board.isPending}
                 className="rounded-full border border-[var(--rc-border)] px-4 py-1.5 text-sm transition-colors hover:border-[var(--rc-accent)] hover:text-[var(--rc-accent)] disabled:opacity-50"
               >
                 {ui.chat.shortLabel}
-            </button>
+              </button>
+            )}
+            {chatMenuOpen && chatTargets.length > 1 && (
+              <span
+                role="menu"
+                aria-label={s.chatWithWhom}
+                className="absolute right-0 top-full z-30 mt-2 flex min-w-36 flex-col overflow-hidden rounded-[var(--radius)] border border-[var(--rc-border)] bg-[var(--rc-bubble)] py-1 shadow-lg"
+              >
+                {chatTargets.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setChatMenuOpen(false);
+                      setChatTarget(name);
+                    }}
+                    className="px-4 py-2 text-left font-serif text-sm transition-colors hover:text-[var(--rc-accent)]"
+                  >
+                    {chatUiFor(ui.chat, name, ui.language).displayName ?? name}
+                  </button>
+                ))}
+              </span>
+            )}
             {confirmRestart ? (
               <span className="flex shrink-0 items-center gap-3 text-sm">
                 <span className="text-[var(--rc-dim)]">{s.restartConfirm}</span>
@@ -769,12 +867,15 @@ export function ReceptionView({
         <div ref={bottomRef} aria-hidden="true" />
       </div>
 
-      {/* 接待中的近景聊天：同一位她，绑接待会话——她记得刚才接待
-          里说的话，聊出的承诺/印象/记忆随转场带入旅程。 */}
-      {chatOpen && (
+      {/* 接待中的近景聊天：在场的人都能聊，绑接待会话——她记得
+          刚才接待里说的话，聊出的承诺/印象/记忆随转场带入旅程；
+          换一个人聊，各自记录与账本都在服务端会话里，不丢。 */}
+      {chatTarget && (
         <ChatView
+          key={chatTarget}
           ui={ui}
           packId={packId}
+          character={chatTarget}
           journey={{
             day: 1,
             phase: rc.scenePhase,
@@ -788,6 +889,7 @@ export function ReceptionView({
             history: messages.slice(-12).map((m) => ({
               role: m.role,
               text: m.text.slice(0, 1500),
+              speaker: m.speaker ?? undefined,
             })),
             dialogueLength: messages.length,
             impression: session.impression,
@@ -800,7 +902,7 @@ export function ReceptionView({
                 : { ...prev, sessionId, legacyReception: undefined },
             )
           }
-          onClose={() => setChatOpen(false)}
+          onClose={() => setChatTarget(null)}
         />
       )}
     </main>

@@ -206,30 +206,56 @@ function normalizeDraft(raw, { hatRitual = false } = {}) {
 }
 
 
-// Reception session state: the receptionist relationship plus, once the
-// player steps into the close-up chat during reception, that chat's
-// record and promise ledger. Transition carries all of it into the
-// journey, so the receptionist of the reception scene, of the chat and
-// of the journey is one person. Stored sessions from before the rename
-// keep the ledger under `angela`; reads accept it, writes use
+// Reception session state: the relationships of everyone present in
+// the reception scene plus, once the player steps into a close-up
+// chat during reception, that chat's record and the shared promise
+// ledger. Transition carries all of it into the journey, so each
+// person of the reception scene, of the chat and of the journey is
+// one person. Stored sessions from before the rename keep the
+// receptionist ledger under `angela`; reads accept it, writes use
 // `receptionist`. Tier/deviation exist only for autonomy-tier packs —
 // a stored tier from a leaked default never tiers another world.
-function normalizeSessionState(raw, legacyReception, { autonomyTiers = false } = {}) {
-  const st = raw && typeof raw === 'object' ? raw : {};
-  const a = (st.receptionist && typeof st.receptionist === 'object' ? st.receptionist : null)
-    ?? (st.angela && typeof st.angela === 'object' ? st.angela : {});
+function normalizeReceptionLedger(a, legacyReception, { autonomyTiers = false, defaultTier = '脚本' } = {}) {
+  const src = a && typeof a === 'object' ? a : {};
   return {
-    receptionist: {
-      affinity: Number(a.affinity ?? legacyReception?.affinity ?? 0) || 0,
-      deviation: autonomyTiers
-        ? (Number(a.deviation ?? legacyReception?.deviation ?? 0) || 0) : 0,
-      tier: autonomyTiers ? (a.tier ?? legacyReception?.tier ?? '脚本') : null,
-      memories: Array.isArray(a.memories) ? a.memories.filter((x) => typeof x === 'string')
-        : (legacyReception?.memories ?? []),
-      note: typeof a.note === 'string' ? a.note : '',
-      dilemma: typeof a.dilemma === 'string' ? a.dilemma : '',
-      tension: a.tension && typeof a.tension === 'object' ? a.tension : null,
-    },
+    affinity: Number(src.affinity ?? legacyReception?.affinity ?? 0) || 0,
+    deviation: autonomyTiers
+      ? (Number(src.deviation ?? legacyReception?.deviation ?? 0) || 0) : 0,
+    tier: autonomyTiers ? (src.tier ?? legacyReception?.tier ?? defaultTier) : null,
+    memories: Array.isArray(src.memories) ? src.memories.filter((x) => typeof x === 'string')
+      : (legacyReception?.memories ?? []),
+    note: typeof src.note === 'string' ? src.note : '',
+    dilemma: typeof src.dilemma === 'string' ? src.dilemma : '',
+    tension: src.tension && typeof src.tension === 'object' ? src.tension : null,
+  };
+}
+
+// The receptionist keeps the long-standing fields; every other
+// character present in the reception scene (declared companions
+// beside the player, anyone else the scene holds) keeps a ledger
+// and a close-up chat record in the keyed maps once a chat touches
+// them. Promises, turn results and the chat-seq counters are shared
+// by the whole scene. Stored single-ledger sessions read unchanged.
+function normalizeSessionState(raw, legacyReception, { autonomyTiers = false, receptionName = null } = {}) {
+  const st = raw && typeof raw === 'object' ? raw : {};
+  const characters = {};
+  for (const [name, ledger] of Object.entries(st.characters ?? {})) {
+    if (name === receptionName || !ledger || typeof ledger !== 'object') continue;
+    // A companion's tier is whatever her archive says (often none);
+    // a missing stored tier stays missing, never defaults to 脚本.
+    characters[name] = normalizeReceptionLedger(ledger, null, { autonomyTiers, defaultTier: null });
+  }
+  const chats = {};
+  for (const [name, record] of Object.entries(st.chats ?? {})) {
+    if (name === receptionName || !record || !Array.isArray(record.messages)) continue;
+    chats[name] = record;
+  }
+  return {
+    receptionist: normalizeReceptionLedger(
+      (st.receptionist && typeof st.receptionist === 'object' ? st.receptionist : null)
+        ?? (st.angela && typeof st.angela === 'object' ? st.angela : null),
+      legacyReception, { autonomyTiers }),
+    ...(Object.keys(characters).length ? { characters } : {}),
     // storyMark/sessionTag ride along: dropping them here would erase
     // the opening watermark on every load and reopen her every entry.
     chat: st.chat && Array.isArray(st.chat.messages)
@@ -240,6 +266,7 @@ function normalizeSessionState(raw, legacyReception, { autonomyTiers = false } =
         ...(st.chat.sessionTag ? { sessionTag: st.chat.sessionTag } : {}),
       }
       : null,
+    ...(Object.keys(chats).length ? { chats } : {}),
     promises: Array.isArray(st.promises) ? st.promises : [],
     results: st.results && typeof st.results === 'object' ? st.results : {},
     // Chat seq counter + the seq the current reception choices cover
@@ -358,7 +385,7 @@ export function createUiActions(deps) {
   };
   const legacyOf = (holder) => holder?.legacyReception ?? holder?.legacyAngela;
   const normalizeSession = (raw, holder) => normalizeSessionState(
-    raw, legacyOf(holder), { autonomyTiers: autonomyTiers() });
+    raw, legacyOf(holder), { autonomyTiers: autonomyTiers(), receptionName: receptionName() });
   const identityLabels = () => receptionCfg().identityLabels ?? FALLBACK_IDENTITY_LABELS;
   const identityAliases = () => receptionCfg().identityAliases ?? null;
   const canonIdentity = (identity) => canonicalIdentity(identity, identityAliases());
@@ -386,9 +413,38 @@ export function createUiActions(deps) {
     }
   }
 
-  // A journey-shaped state for the reception scene, so the chat engine
-  // (prompt + settlement gates) works unchanged before transition. Only the
-  // receptionist's ledgers are real here; the rest is initial state.
+  // The ledger / chat record a present character keeps in the
+  // session: the receptionist's under the long-standing fields,
+  // everyone else's in the keyed maps. Reads fall back to the
+  // declared starting state (createInitialState) until a chat first
+  // touches them.
+  const receptionLedgerOf = (sessionState, name) => (name === receptionName()
+    ? sessionState.receptionist
+    : sessionState.characters?.[name]);
+  const receptionChatRecordOf = (sessionState, name) => (name === receptionName()
+    ? (sessionState.chat ?? null)
+    : (sessionState.chats?.[name] ?? null));
+
+  function applyReceptionLedger(c, ledger) {
+    c.affinity = Math.round(ledger.affinity ?? 0) + 0;
+    if (autonomyTiers()) {
+      c.deviation = Math.round(ledger.deviation ?? 0) + 0;
+      if (ledger.tier) c.tier = ledger.tier;
+    }
+    c.note = ledger.note ?? '';
+    c.dilemma = ledger.dilemma ?? '';
+    applyTensionFields(c, ledger.tension);
+  }
+
+  // A journey-shaped state for the reception scene, so the chat
+  // engine (prompt + settlement gates) works unchanged before
+  // transition. Everyone present in the scene stands in it with
+  // their own ledger: the receptionist, declared companions beside
+  // the player (declared starting relationship until a chat touches
+  // them), anyone else the scene holds. `character` is who is being
+  // chatted with; the state itself is the whole scene either way, so
+  // switching chat partners loses nothing and the options watermark
+  // sees every chat.
   function receptionChatState(sessionState, draft, character) {
     const cfg = receptionCfg();
     const state = engine.createInitialState(seed(), {
@@ -405,39 +461,75 @@ export function createUiActions(deps) {
     state.packId = state.packId || packId;
     if (draft.hat && hatRitual()) state.player.hat = draft.hat;
     state.desireThreads = draft.desireThreads.map((text) => ({ text, status: 'active' }));
-    const c = state.characters[character];
-    if (c) {
-      c.affinity = Math.round(sessionState.receptionist.affinity ?? 0) + 0;
-      if (autonomyTiers()) {
-        c.deviation = Math.round(sessionState.receptionist.deviation ?? 0) + 0;
-        if (sessionState.receptionist.tier) c.tier = sessionState.receptionist.tier;
+    // createInitialState already stands the receptionist and declared
+    // companions in the scene; apply each stored ledger over the
+    // declared starting values.
+    const memories = [];
+    for (const name of state.present ?? []) {
+      const c = state.characters[name];
+      const ledger = receptionLedgerOf(sessionState, name);
+      if (c && ledger) applyReceptionLedger(c, ledger);
+      for (const text of ledger?.memories ?? []) {
+        memories.push({ turn: 0, text, characters: [name] });
       }
-      c.note = sessionState.receptionist.note ?? '';
-      c.dilemma = sessionState.receptionist.dilemma ?? '';
-      applyTensionFields(c, sessionState.receptionist.tension);
-      c.present = true;
     }
-    state.present = [character];
-    state.memories = sessionState.receptionist.memories.map((text) => ({
-      turn: 0, text, characters: [character],
-    }));
+    // The scene is who it is: a chat target who is not present stays
+    // absent here, so the caller's eligibility check can refuse them.
+    void character;
+    state.memories = memories;
     state.promises = structuredClone(sessionState.promises ?? []);
-    state.chat = sessionState.chat ? { [character]: structuredClone(sessionState.chat) } : {};
+    const chat = {};
+    for (const [name, record] of Object.entries(sessionState.chats ?? {})) {
+      chat[name] = structuredClone(record);
+    }
+    const host = receptionName();
+    if (host && sessionState.chat) chat[host] = structuredClone(sessionState.chat);
+    state.chat = chat;
     if (Number.isFinite(sessionState.chatSeq)) state.chatSeq = sessionState.chatSeq;
     return state;
   }
 
+  // Write the scene state back into the session: every present
+  // character's ledger and chat record, the shared promise ledger
+  // and the chat seq counter. Memories split back by their
+  // character tag, so one person's remembered fact never lands in
+  // another's ledger.
   function persistReceptionChat(sessionState, state, character) {
-    const c = state.characters[character] ?? {};
-    sessionState.receptionist.affinity = Math.round(c.affinity ?? 0) + 0;
-    if (autonomyTiers()) sessionState.receptionist.deviation = Math.round(c.deviation ?? 0) + 0;
-    if (c.tier) sessionState.receptionist.tier = c.tier;
-    sessionState.receptionist.note = c.note ?? '';
-    sessionState.receptionist.dilemma = c.dilemma ?? '';
-    sessionState.receptionist.tension = tensionFieldsOf(c);
-    sessionState.receptionist.memories = (state.memories ?? []).map((m) => m.text);
+    // Only the scene's own people: a stored ledger for someone no
+    // longer present is left exactly as stored, never overwritten
+    // from starting values.
+    const names = new Set([...(state.present ?? []), character]);
+    const allMemories = state.memories ?? [];
+    for (const name of names) {
+      const c = state.characters[name];
+      if (!c) continue;
+      const previous = receptionLedgerOf(sessionState, name);
+      const ledger = {
+        affinity: Math.round(c.affinity ?? 0) + 0,
+        deviation: autonomyTiers() ? Math.round(c.deviation ?? 0) + 0 : 0,
+        tier: typeof c.tier === 'string' && c.tier ? c.tier : (previous?.tier ?? null),
+        memories: allMemories
+          .filter((m) => (m.characters ?? []).includes(name))
+          .map((m) => m.text),
+        note: typeof c.note === 'string' ? c.note : '',
+        dilemma: typeof c.dilemma === 'string' ? c.dilemma : '',
+        tension: tensionFieldsOf(c),
+      };
+      if (name === receptionName()) {
+        sessionState.receptionist = ledger;
+      } else {
+        sessionState.characters = { ...(sessionState.characters ?? {}), [name]: ledger };
+      }
+    }
     sessionState.promises = state.promises ?? [];
-    sessionState.chat = state.chat?.[character] ?? null;
+    for (const [name, record] of Object.entries(state.chat ?? {})) {
+      if (!record || !Array.isArray(record.messages)) continue;
+      if (name === receptionName()) {
+        sessionState.chat = record;
+      } else {
+        sessionState.chats = { ...(sessionState.chats ?? {}), [name]: record };
+      }
+    }
     if (Number.isFinite(state.chatSeq)) sessionState.chatSeq = state.chatSeq;
   }
 
@@ -684,11 +776,19 @@ export function createUiActions(deps) {
     }
     // Hard-error gates (stop-chain / pressure ledger / companion vanishing):
     // one local repair rewrite, settlement fields otherwise preserved.
-    const companionName = receptionName();
-    const companions =
-      state.phase === 'journey' && companionName && (state.present ?? []).includes(companionName)
-        ? [companionName]
-        : [];
+    // Companions under the vanishing gate: the receptionist
+    // travelling with the player (the original case) plus any
+    // pack-declared companion currently present — a fellow traveller
+    // may stay silent in a scene, but may not vanish from it
+    // without story.
+    const companionNames = new Set();
+    if (receptionName()) companionNames.add(receptionName());
+    for (const c of engine.companionsOf ? engine.companionsOf(s) : []) {
+      companionNames.add(c.name);
+    }
+    const companions = state.phase === 'journey'
+      ? [...companionNames].filter((name) => (state.present ?? []).includes(name))
+      : [];
     const violations = engine.settlementViolations(state, settlement, {
       seed: s, playerAction: action, companions,
     });
@@ -1210,6 +1310,42 @@ function nowText(now, timezone, language) {
   // forkable. Journeys started before this existed have none and show
   // no chapter. Roles are 'receptionist'/'guest'; stored prologues
   // from before the rename carry 'angela' and normalize on read.
+  // Reception display name: theme ui speakerName, falling back to
+  // the pack's reception character.
+  function receptionDisplayName() {
+    const speakerName = deps.loadTheme?.(packId)?.ui?.reception?.speakerName;
+    if (typeof speakerName === 'string' && speakerName.trim()) return speakerName;
+    return receptionName() ?? '';
+  }
+
+  // Display label for a reception-scene speaker: the receptionist
+  // keeps the theme speakerName, anyone else their chat displayName
+  // (theme ui.chat.characters) or canonical name. Null speaker (pure
+  // narration/action) has no label.
+  function receptionSpeakerLabel(speaker) {
+    if (!speaker) return null;
+    if (speaker === receptionName()) return receptionDisplayName();
+    const displayName = deps.loadTheme?.(packId)?.ui?.chat?.characters?.[speaker]?.displayName;
+    return typeof displayName === 'string' && displayName.trim() ? displayName : speaker;
+  }
+
+  // A model-reported reception speaker, settled to a canonical name
+  // of someone actually present (aliases resolve), or null when the
+  // turn was narration/action or the name is not in the scene.
+  function canonicalReceptionSpeaker(raw) {
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    const name = raw.trim();
+    // Present, not chat-eligible: someone barred from close-up chat
+    // can still speak in the scene.
+    const present = engine.receptionPresentNames
+      ? engine.receptionPresentNames(seed())
+      : [receptionName()].filter(Boolean);
+    if (present.includes(name)) return name;
+    const byAlias = (seed()?.characters ?? []).find(
+      (c) => present.includes(c.name) && Array.isArray(c.aliases) && c.aliases.includes(name));
+    return byAlias?.name ?? null;
+  }
+
   function sanitizePrologueMessages(input) {
     if (!Array.isArray(input)) return null;
     const messages = [];
@@ -1217,7 +1353,17 @@ function nowText(now, timezone, language) {
       if (!m || (m.role !== 'receptionist' && m.role !== 'angela' && m.role !== 'guest')) continue;
       const text = typeof m.text === 'string' ? m.text.slice(0, 8000) : '';
       if (!text.trim()) continue;
-      messages.push({ role: m.role === 'guest' ? 'guest' : 'receptionist', text });
+      // Who actually spoke a scene-side line (canonical name), or
+      // null for pure narration/action. Absent on prologues stored
+      // before companions could be addressed at reception: those
+      // lines are the receptionist's.
+      messages.push({
+        role: m.role === 'guest' ? 'guest' : 'receptionist',
+        text,
+        ...(m.speaker === null || typeof m.speaker === 'string'
+          ? { speaker: canonicalReceptionSpeaker(m.speaker) }
+          : {}),
+      });
     }
     return messages.length ? messages : null;
   }
@@ -1230,12 +1376,16 @@ function nowText(now, timezone, language) {
     let messages = null;
     try { messages = sanitizePrologueMessages(JSON.parse(row.prologue_json)); } catch { /* keep null */ }
     if (!messages) return null;
-    const speakerName = deps.loadTheme?.(packId)?.ui?.reception?.speakerName
-      ?? receptionName()
-      ?? '';
     return {
-      messages,
-      receptionName: speakerName,
+      messages: messages.map((m) => ({
+        ...m,
+        speakerLabel: m.role === 'guest'
+          ? null
+          : m.speaker === undefined
+            ? receptionDisplayName()
+            : receptionSpeakerLabel(m.speaker),
+      })),
+      receptionName: receptionDisplayName(),
       playerName: row.player_name ?? 'Guest',
     };
   }
@@ -1338,7 +1488,7 @@ function nowText(now, timezone, language) {
       hasPrologue: !!prologue,
       // The prologue text itself only travels with a batch that reaches
       // the first scene; the client renders it once, at the window head.
-      prologue: firstIdx === 0 ? prologue : null,
+      prologue: firstIdx === 0 || (rows.length === 0 && args.day === 0) ? prologue : null,
     };
   }
 
@@ -1479,7 +1629,15 @@ function nowText(now, timezone, language) {
         packUi: deps.loadTheme?.(packId)?.ui ?? null,
         journeys,
         saves,
-        reception: { guestName: journeys[0]?.guestName && journeys[0].guestName !== 'Guest' ? journeys[0].guestName : null },
+        reception: {
+          guestName: journeys[0]?.guestName && journeys[0].guestName !== 'Guest' ? journeys[0].guestName : null,
+          // Who stands in the reception scene and may be chatted
+          // with there (receptionist + declared companions, minus
+          // chat.exclude): the reception top bar offers them.
+          chatTargets: engine.receptionChatTargets
+            ? engine.receptionChatTargets(seed())
+            : [receptionName()].filter(Boolean),
+        },
         upstream: {
           sourceUrl: 'https://github.com/worldsimlife/worldsim',
           version: '0.36.0',
@@ -1500,6 +1658,9 @@ function nowText(now, timezone, language) {
       const draft = draftOf(args.draft);
       const name = receptionName();
       if (!name) throw fail('noReceptionCharacter');
+      // The whole reception scene as state: everyone's ledger as it
+      // stands (declared starting values until a chat touches them).
+      const sceneState = receptionChatState(sessionState, draft, name);
       const messages = engine.buildReceptionPrompt(seed(), {
         message,
         history: Array.isArray(args.history) ? args.history : [],
@@ -1507,13 +1668,32 @@ function nowText(now, timezone, language) {
         turnCount: args.turnCount ?? 0,
         // A close-up chat held during reception echoes back here: the
         // receptionist remembers what was said up close, and the
-        // promises made there.
+        // promises made there. Companions beside the player carry
+        // their own ledgers and lines the same way, so an
+        // interjection remembers what she herself said and was
+        // promised.
         receptionist: {
           ...sessionState.receptionist,
           promises: (sessionState.promises ?? []).filter((x) => x.status === 'open'),
           chatLines: chatLinesOf(
             sessionState.chat, name, draft.guestName || 'Guest'),
         },
+        companions: (engine.companionsOf ? engine.companionsOf(seed()) : [])
+          .map((companion) => companion.name)
+          .filter((companionName) => companionName !== name)
+          .map((companionName) => {
+            const c = sceneState.characters[companionName];
+            const ledger = receptionLedgerOf(sessionState, companionName);
+            return {
+              name: companionName,
+              affinity: c?.affinity ?? ledger?.affinity ?? 0,
+              note: c?.note ?? ledger?.note ?? '',
+              memories: ledger?.memories ?? [],
+              chatLines: chatLinesOf(
+                receptionChatRecordOf(sessionState, companionName),
+                companionName, draft.guestName || 'Guest'),
+            };
+          }),
       });
       const out = await complete(messages,
         engine.receptionSchema ? engine.receptionSchema(seed()) : engine.RECEPTION_SCHEMA);
@@ -1536,8 +1716,11 @@ function nowText(now, timezone, language) {
       // These choices were written with the reception chat echoed in;
       // only chat after this seq makes them stale at presentation.
       sessionState.choicesChatSeq = engine.chatSeqOf
-        ? engine.chatSeqOf(receptionChatState(sessionState, draft, name))
+        ? engine.chatSeqOf(sceneState)
         : sessionState.choicesChatSeq;
+      // Who actually spoke this turn (canonical, present-checked);
+      // null is pure narration/action, labelled by nobody.
+      const speaker = canonicalReceptionSpeaker(out.speaker);
       const result = {
         reply: out.reply,
         choices: (Array.isArray(out.choices) ? out.choices : []).slice(0, 4),
@@ -1545,6 +1728,8 @@ function nowText(now, timezone, language) {
         impression: typeof out.impression === 'string' ? out.impression : '无',
         draft: draftOf(out.draft),
         sessionId,
+        speaker,
+        speakerLabel: receptionSpeakerLabel(speaker),
       };
       if (args.turnId) {
         sessionState.results = sessionState.results ?? {};
@@ -1605,7 +1790,8 @@ function nowText(now, timezone, language) {
       // close-up chat held during reception: its history, promises,
       // impression and memories transition with the receptionist.
       let ledger = null;
-      let receptionChat = null;
+      let receptionLedgers = {};
+      let receptionChats = {};
       let receptionPromises = [];
       let receptionChatSeq = null;
       if (args.receptionSessionId) {
@@ -1613,7 +1799,10 @@ function nowText(now, timezone, language) {
         if (session?.state_json) {
           const sessionState = normalizeSession(JSON.parse(session.state_json), null);
           ledger = sessionState.receptionist;
-          receptionChat = sessionState.chat;
+          receptionLedgers = sessionState.characters ?? {};
+          receptionChats = { ...(sessionState.chats ?? {}) };
+          const host = receptionName();
+          if (host && sessionState.chat) receptionChats[host] = sessionState.chat;
           receptionPromises = sessionState.promises;
           receptionChatSeq = sessionState.chatSeq ?? null;
         }
@@ -1628,22 +1817,37 @@ function nowText(now, timezone, language) {
         };
       }
       const name = receptionName();
-      if (ledger && name && state.characters[name]) {
-        const c = state.characters[name];
-        c.affinity = Math.round(ledger.affinity ?? 0) + 0;
-        if (autonomyTiers()) {
-          c.deviation = Math.round(ledger.deviation ?? 0) + 0;
-          if (ledger.tier) c.tier = ledger.tier;
+      const boardLedger = (personName, personLedger) => {
+        const c = state.characters[personName];
+        if (!c) return;
+        // The receptionist's stored note/dilemma only overwrite when
+        // set (long-standing behaviour); a companion's empty stored
+        // note must not erase her declared starting impression.
+        const keepNote = personName === name ? c.note : null;
+        const keepDilemma = personName === name ? c.dilemma : null;
+        applyReceptionLedger(c, personLedger);
+        if (!personLedger.note) {
+          if (keepNote) {
+            c.note = keepNote;
+          } else if (personName !== name) {
+            const declared = (engine.companionsOf ? engine.companionsOf(s) : [])
+              .find((companion) => companion.name === personName);
+            if (declared?.note) c.note = declared.note;
+          }
         }
-        if (ledger.note) c.note = ledger.note;
-        if (ledger.dilemma) c.dilemma = ledger.dilemma;
-        applyTensionFields(c, ledger.tension);
-        for (const text of ledger.memories ?? []) {
-          state.memories.push({ turn: 0, text, characters: [name] });
+        if (!personLedger.dilemma && keepDilemma) c.dilemma = keepDilemma;
+        for (const text of personLedger.memories ?? []) {
+          state.memories.push({ turn: 0, text, characters: [personName] });
         }
+      };
+      if (ledger && name) boardLedger(name, ledger);
+      for (const [personName, personLedger] of Object.entries(receptionLedgers)) {
+        if (personName !== name) boardLedger(personName, personLedger);
       }
-      if (name && receptionChat?.messages?.length) {
-        state.chat = { [name]: structuredClone(receptionChat) };
+      const boardedChats = Object.fromEntries(
+        Object.entries(receptionChats).filter(([, record]) => record?.messages?.length));
+      if (Object.keys(boardedChats).length) {
+        state.chat = structuredClone(boardedChats);
       }
       // The chat seq counter transitions too: reception messages carry
       // seqs from it, and a counter reset below them would leave
@@ -1859,17 +2063,20 @@ function nowText(now, timezone, language) {
       // Reception chat: before transition there is no journey yet — the
       // chat binds to the reception session instead, and everything it
       // settles (history, promises, impression, memories) carries into
-      // the journey at transition. Only the receptionist is here to talk to.
+      // the journey at transition. Anyone standing in the reception
+      // scene may chat (the receptionist, companions beside the
+      // player); anyone else has not come before the guest yet.
+      // chat.exclude was refused above, before any of this.
       if (args.reception) {
-        if (character !== (receptionCfg().character ?? character)) {
-          throw fail('notYetMet');
-        }
         const session = receptionSessionRow(args.reception.sessionId);
         const sessionState = normalizeSession(
           session?.state_json ? JSON.parse(session.state_json) : null, args.reception);
         const sessionId = session?.id ?? randomUUID();
         const draft = draftOf(args.reception.draft);
         const state = receptionChatState(sessionState, draft, character);
+        if (!engine.chatEligible?.(seed(), state, character, { reception: true })) {
+          throw fail('notYetMet');
+        }
         const scene = {
           day: state.day ?? 1,
           phase: phaseLabel(state.timeOfDay),
@@ -1880,6 +2087,16 @@ function nowText(now, timezone, language) {
         const nowDate = new Date();
         // New reception progress since the last chat reopens fresh.
         const storyMark = receptionStoryMark(args.reception);
+        // A supplement is still owed: no fresh opening on top of it.
+        if (engine.chatPendingDeep?.(state, character)) {
+          return {
+            character, present: true, scene, sessionId,
+            messages: rec.messages, opening: null,
+            portrait: portraitState(null, character),
+            identity: (seed()?.characters ?? []).find((c) => c.name === character)?.identity ?? '',
+            pendingDeep: pendingDeepView(state, character),
+          };
+        }
         if (!engine.chatOpeningDue(state, character,
           { ...scene, storyMark, sessionTag: sessionId }, nowDate.getTime())) {
           return {
@@ -1887,7 +2104,7 @@ function nowText(now, timezone, language) {
             messages: rec.messages, opening: null,
             portrait: portraitState(null, character),
             identity: (seed()?.characters ?? []).find((c) => c.name === character)?.identity ?? '',
-            pendingDeep: null,
+            pendingDeep: pendingDeepView(state, character),
           };
         }
         const messages = engine.buildChatPrompt(state, seed(), {
@@ -1914,8 +2131,8 @@ function nowText(now, timezone, language) {
           messages: engine.chatRecord(result.state, character).messages,
           opening: result.reply.segments,
           portrait: portraitState(null, character),
-            identity: (seed()?.characters ?? []).find((c) => c.name === character)?.identity ?? '',
-          pendingDeep: null,
+          identity: (seed()?.characters ?? []).find((c) => c.name === character)?.identity ?? '',
+          pendingDeep: pendingDeepView(result.state, character),
         };
       }
       const row = journeyRow(args.journeyId);
@@ -1980,9 +2197,6 @@ function nowText(now, timezone, language) {
         throw fail('cannotChat');
       }
       if (args.reception) {
-        if (character !== (receptionCfg().character ?? character)) {
-          throw fail('notYetMet');
-        }
         const runReception = async () => {
           const session = receptionSessionRow(args.reception.sessionId);
           const sessionState = normalizeSession(
@@ -1990,6 +2204,9 @@ function nowText(now, timezone, language) {
           const sessionId = session?.id ?? randomUUID();
           const draft = draftOf(args.reception.draft);
           const state = receptionChatState(sessionState, draft, character);
+          if (!engine.chatEligible?.(seed(), state, character, { reception: true })) {
+            throw fail('notYetMet');
+          }
           const scene = {
             day: state.day ?? 1,
             phase: phaseLabel(state.timeOfDay),
@@ -2003,13 +2220,24 @@ function nowText(now, timezone, language) {
               const reply = rec.messages.slice(idx + 1)
                 .find((m) => m.role === 'character');
               if (reply) {
-                return { character, segments: reply.segments, scene, sessionId, pendingDeep: null };
+                return {
+                  character, segments: reply.segments, scene, sessionId,
+                  pendingDeep: pendingDeepView(state, character),
+                };
               }
             }
           }
+          // One turn at a time, same as the journey: a supplement
+          // still owed for an earlier line finishes first.
+          const owed = engine.chatPendingDeep?.(state, character);
+          if (owed && owed.turnId !== args.turnId) throw fail('chatUndelivered');
           const nowDate = new Date();
-          const messages = engine.buildChatPrompt(state, seed(), {
-            character, kind: 'reply', message, phaseLabel: scene.phase,
+          // Dual-system fast segment, the journey's own: lean core +
+          // index, reception context riding along. needDeep owes a
+          // supplement (chatSupplement with the reception arg) and
+          // settles nothing yet.
+          const messages = engine.buildChatFastPrompt(state, seed(), {
+            character, message, phaseLabel: scene.phase,
             gapText: gapText(rec.lastChatAt, nowDate, args.timezone, language()),
             nowText: nowText(nowDate, args.timezone, language()),
             reception: {
@@ -2020,26 +2248,43 @@ function nowText(now, timezone, language) {
           });
           let out;
           try {
-            out = await complete(messages, engine.CHAT_SCHEMA);
+            out = await complete(messages,
+              engine.chatTurnSchema ? engine.chatTurnSchema(seed()) : engine.CHAT_TURN_SCHEMA);
           } catch (err) {
             throw Object.assign(new Error(userFacingError(err, language())), { userFacing: true });
           }
+          const turnId = args.turnId ?? randomUUID();
+          const needDeep = out?.needDeep === true;
           const result = engine.applyChatSettlement(state, character, out, {
             kind: 'reply', seed: seed(), guestText: message,
-            guestId: args.turnId ?? randomUUID(), replyId: randomUUID(),
+            guestId: turnId, replyId: randomUUID(),
             at: nowDate.toISOString(), phaseLabel: scene.phase,
             storyMark: receptionStoryMark(args.reception),
             sessionTag: sessionId,
+            settle: !needDeep,
+            ...(needDeep
+              ? {
+                pendingDeep: {
+                  turnId,
+                  deepSections: Array.isArray(out.deepSections) ? out.deepSections : [],
+                  supplementsDone: 0,
+                  guestText: message,
+                },
+              }
+              : { clearPendingDeep: true }),
           });
           if (!result.reply) {
             throw fail('chatUndelivered');
           }
           persistReceptionChat(sessionState, result.state, character);
           saveReceptionSession(sessionId, sessionState, !!session);
-          return { character, segments: result.reply.segments, scene, sessionId, pendingDeep: null };
+          return {
+            character, segments: result.reply.segments, scene, sessionId,
+            pendingDeep: pendingDeepView(result.state, character),
+          };
         };
         if (!args.turnId) return runReception();
-        const key = `chat:reception:${args.reception.sessionId ?? 'new'}:${args.turnId}`;
+        const key = `chat:reception:${args.reception.sessionId ?? 'new'}:${character}:${args.turnId}`;
         const inFlight = inFlightAdvances.get(key);
         if (inFlight) return inFlight.promise;
         const promise = runReception().finally(() => {
@@ -2149,10 +2394,12 @@ function nowText(now, timezone, language) {
     },
 
     // Dual-system supplement: retrieves the indexed sections the fast
-    // segment picked and continues naturally. Idempotent by
-    // turnId+supplementNo — a refresh mid-supplement re-asks and gets
-    // the landed supplement, never a second one. Settlement lands
-    // only on the final segment; the cap is MAX_CHAT_SUPPLEMENTS.
+    // segment picked and continues naturally — in the journey, or
+    // during reception (reception arg, bound to the reception
+    // session). Idempotent by turnId+supplementNo — a refresh
+    // mid-supplement re-asks and gets the landed supplement, never a
+    // second one. Settlement lands only on the final segment; the
+    // cap is MAX_CHAT_SUPPLEMENTS.
     async chatSupplement(args) {
       const character = String(args.character ?? '').trim();
       const turnId = String(args.turnId ?? '');
@@ -2160,12 +2407,48 @@ function nowText(now, timezone, language) {
       if (engine.isChatExcluded?.(seed(), character)) {
         throw fail('cannotChat');
       }
+      if (!args.reception && !args.journeyId) throw fail('journeyNotFound');
       const run = async () => {
-        const row = journeyRow(args.journeyId);
-        if (!row) throw fail('journeyNotFound');
-        const state = JSON.parse(row.state_json);
-        if (!engine.chatEligible?.(seed(), state, character)) {
-          throw fail('cannotChat');
+        // One supplement path for both doors: load the scene state
+        // (journey row, or the reception session shaped as one),
+        // settle into it, save it back where it came from.
+        let state;
+        let sessionId = null;
+        let storyMark;
+        let save;
+        let receptionInput;
+        if (args.reception) {
+          const session = receptionSessionRow(args.reception.sessionId);
+          const sessionState = normalizeSession(
+            session?.state_json ? JSON.parse(session.state_json) : null, args.reception);
+          sessionId = session?.id ?? randomUUID();
+          const draft = draftOf(args.reception.draft);
+          state = receptionChatState(sessionState, draft, character);
+          if (!engine.chatEligible?.(seed(), state, character, { reception: true })) {
+            throw fail('notYetMet');
+          }
+          storyMark = receptionStoryMark(args.reception);
+          receptionInput = {
+            draft,
+            history: Array.isArray(args.reception.history) ? args.reception.history : [],
+            impression: args.reception.impression ?? '',
+          };
+          save = (next) => {
+            persistReceptionChat(sessionState, next, character);
+            saveReceptionSession(sessionId, sessionState, !!session);
+          };
+        } else {
+          const row = journeyRow(args.journeyId);
+          if (!row) throw fail('journeyNotFound');
+          state = JSON.parse(row.state_json);
+          if (!engine.chatEligible?.(seed(), state, character)) {
+            throw fail('cannotChat');
+          }
+          storyMark = state.turn ?? 0;
+          save = (next, at) => {
+            db.prepare('UPDATE journeys SET state_json = ?, updated_at = ? WHERE id = ?')
+              .run(JSON.stringify(next), at.toISOString(), args.journeyId);
+          };
         }
         const scene = {
           day: state.day ?? 1,
@@ -2174,22 +2457,18 @@ function nowText(now, timezone, language) {
           sceneTitle: state.sceneTitle ?? '',
         };
         const rec = engine.chatRecord(state, character);
+        const view = (segments, viewState) => ({
+          character, segments, scene, sessionId,
+          pendingDeep: pendingDeepView(viewState, character),
+        });
         const landed = rec.messages.find(
           (m) => m.supplementOf === turnId && m.supplementNo === supplementNo,
         );
-        if (landed) {
-          return {
-            character, segments: landed.segments, scene, sessionId: null,
-            pendingDeep: pendingDeepView(state, character),
-          };
-        }
+        if (landed) return view(landed.segments, state);
         const pending = engine.chatPendingDeep?.(state, character);
         if (!pending || pending.turnId !== turnId
             || (pending.supplementsDone ?? 0) + 1 !== supplementNo) {
-          return {
-            character, segments: [], scene, sessionId: null,
-            pendingDeep: pendingDeepView(state, character),
-          };
+          return view([], state);
         }
         const guestIdx = rec.messages.findIndex((m) => m.id === turnId);
         const priorSegments = rec.messages.slice(guestIdx + 1)
@@ -2201,7 +2480,9 @@ function nowText(now, timezone, language) {
           character, message: pending.guestText ?? '', phaseLabel: scene.phase,
           gapText: gapText(rec.lastChatAt, now, args.timezone, language()),
           nowText: nowText(now, args.timezone, language()),
-          lastEncounter: lastEncounter(args.journeyId, state, character),
+          ...(receptionInput
+            ? { reception: receptionInput }
+            : { lastEncounter: lastEncounter(args.journeyId, state, character) }),
           deepSections: pending.deepSections ?? [],
           priorSegments, turnId, finalSupplement,
         });
@@ -2216,7 +2497,8 @@ function nowText(now, timezone, language) {
         const result = engine.applyChatSettlement(state, character, out, {
           kind: 'reply', seed: seed(), replyId: randomUUID(),
           at: now.toISOString(), phaseLabel: scene.phase,
-          storyMark: state.turn ?? 0,
+          storyMark,
+          ...(sessionId ? { sessionTag: sessionId } : {}),
           settle: !needDeep,
           supplementOf: turnId, supplementNo,
           ...(needDeep
@@ -2234,14 +2516,12 @@ function nowText(now, timezone, language) {
         if (!result.reply) {
           throw fail('chatUndelivered');
         }
-        db.prepare('UPDATE journeys SET state_json = ?, updated_at = ? WHERE id = ?')
-          .run(JSON.stringify(result.state), now.toISOString(), args.journeyId);
-        return {
-          character, segments: result.reply.segments, scene, sessionId: null,
-          pendingDeep: pendingDeepView(result.state, character),
-        };
+        save(result.state, now);
+        return view(result.reply.segments, result.state);
       };
-      const key = `chatSupplement:${args.journeyId}:${turnId}:${supplementNo}`;
+      const key = args.reception
+        ? `chatSupplement:reception:${args.reception.sessionId ?? 'new'}:${character}:${turnId}:${supplementNo}`
+        : `chatSupplement:${args.journeyId}:${turnId}:${supplementNo}`;
       const inFlight = inFlightAdvances.get(key);
       if (inFlight) return inFlight.promise;
       const promise = run().finally(() => {
@@ -2264,7 +2544,12 @@ function nowText(now, timezone, language) {
         return { refreshed: false, choices: [] };
       }
       if (args.reception) {
-        const character = receptionName();
+        // The scene state carries every present character's chat, so
+        // fresh chat with anyone present stales the choices; the
+        // named character only anchors the state build.
+        const character = receptionName()
+          ?? (engine.receptionChatTargets ? engine.receptionChatTargets(seed())[0] : null)
+          ?? null;
         const session = receptionSessionRow(args.reception.sessionId);
         const current = (Array.isArray(args.reception.choices) ? args.reception.choices : [])
           .filter((c) => typeof c === 'string');

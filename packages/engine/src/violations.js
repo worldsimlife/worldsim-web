@@ -79,7 +79,7 @@ export function settlementViolations(state, settlement, ctx = {}) {
     const aliases = aliasesOf(seedByName.get(name) ?? { name });
     if (!aliases.some((a) => narration.includes(a))) {
       violations.push(
-        `同行连续性修正：${name} 正与玩家同行——她这一幕里要有具体位置（可以整幕沉默），或分离本身成为剧情（去了哪里、后果是什么）。`,
+        `同行连续性修正：${name} 正与玩家同行——这一幕里要有具体位置（可以整幕沉默），或分离本身成为剧情（去了哪里、后果是什么）。`,
       );
     }
   }

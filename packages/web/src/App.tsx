@@ -189,6 +189,7 @@ export function App() {
         <ReceptionView
           ui={ui}
           packId={packId}
+          chatTargets={home.data?.reception?.chatTargets ?? []}
           restoreChat={restoredReception}
           onBack={() => navigate({ kind: "home" })}
           onDone={(id) => navigate({ kind: "play", journeyId: id })}

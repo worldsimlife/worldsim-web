@@ -35,6 +35,32 @@ export function autonomyTiersEnabled(seed) {
   return (seed?.characters ?? []).some((c) => normalizeTier(c?.tier));
 }
 
+/** Pack-declared companions: characters who enter the world beside the
+ *  player instead of waiting in it — a fellow traveller with a
+ *  pre-existing relationship, declared in pack configuration as
+ *  `companions: [{ name, affinity?, note? }]` (a bare name string also
+ *  reads). A companion is an ordinary character in every other way:
+ *  archive-driven, present from the first scene, same ledgers. What
+ *  the declaration adds is only the starting position — beside the
+ *  player at reception and at the transition, with the relationship
+ *  the pack states instead of a stranger's zero. Undeclared packs
+ *  have none and run exactly as before. */
+export function companionsOf(seed) {
+  const list = seed?.pack?.companions;
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const entry of list) {
+    const name = typeof entry === 'string' ? entry : entry?.name;
+    if (typeof name !== 'string' || !name.trim()) continue;
+    out.push({
+      name,
+      affinity: Number.isFinite(entry?.affinity) ? entry.affinity : null,
+      note: typeof entry?.note === 'string' ? entry.note : '',
+    });
+  }
+  return out;
+}
+
 /** Turns that must pass after an interlock fires before another may fire. */
 export const INTERLOCK_COOLDOWN_TURNS = 4;
 

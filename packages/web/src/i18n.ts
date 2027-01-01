@@ -172,7 +172,7 @@ export interface UiStrings {
   showRecentMemories: string;
   showAllMemories: (count: number) => string;
   dayTitle: (day: number) => string;
-  prologueTitle: string;
+  prologue: string;
   chapterScenes: (count: number, phases: string) => string;
   current: string;
   earlierCount: (count: number) => string;
@@ -369,8 +369,8 @@ const zh: UiStrings = {
   latestScene: "最近一幕",
   backToProgress: "回到当前进度",
   chronicleTotals: (turns, days) => `共 ${turns} 幕 · ${days} 天`,
-  searchHits: (query, count) => `「${query}」出现在 ${count} 幕里`,
-  searchJumpHint: "，点一幕跳过去读全文。",
+  searchHits: (query, count) => `「${query}」出现在 ${count} 处`,
+  searchJumpHint: "，点一处跳过去读全文。",
   searchRetryHint: "。换个词试试。",
   showMoreScenes: (more, total) => `再显示 ${more} 幕（共 ${total} 幕）`,
   remembered: "记下的事",
@@ -378,7 +378,7 @@ const zh: UiStrings = {
   showRecentMemories: "只看最近记下的",
   showAllMemories: (count) => `展开全部 ${count} 条`,
   dayTitle: (day) => `第${day}天`,
-  prologueTitle: "序章",
+  prologue: "序章",
   chapterScenes: (count, phases) => `${count} 幕 · ${phases}`,
   current: "当前",
   earlierCount: (count) => `更早的 ${count} 幕`,
@@ -566,8 +566,8 @@ const en: UiStrings = {
   latestScene: "Latest scene",
   backToProgress: "Back to current progress",
   chronicleTotals: (turns, days) => `${turns} scenes · ${days} days`,
-  searchHits: (query, count) => `"${query}" appears in ${count} scenes`,
-  searchJumpHint: " — tap a scene to read it in full.",
+  searchHits: (query, count) => `"${query}" appears in ${count} places`,
+  searchJumpHint: " — tap a result to read it in full.",
   searchRetryHint: ". Try another word.",
   showMoreScenes: (more, total) => `Show ${more} more scenes (${total} in all)`,
   remembered: "Things remembered",
@@ -575,7 +575,7 @@ const en: UiStrings = {
   showRecentMemories: "Only the most recent",
   showAllMemories: (count) => `Show all ${count}`,
   dayTitle: (day) => `Day ${day}`,
-  prologueTitle: "Prologue",
+  prologue: "Prologue",
   chapterScenes: (count, phases) => `${count} scenes · ${phases}`,
   current: "Current",
   earlierCount: (count) => `${count} earlier scenes`,

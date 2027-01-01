@@ -1,7 +1,13 @@
 import { TIERS, fallbackOptions, normalizeTier } from './constants.js';
 import {
   ensureTension, applyTensionUpdate, tensionExcluded,
+  snapshotTension, recordTensionLedger,
 } from './tension.js';
+import {
+  correctionEnabled, ensureCorrection, dueCorrection,
+  applyCorrectionOutcome, consumeCorrectionBeat, consumeScarOnTierUp,
+  rearmCorrection, CORRECTION_OUTCOMES,
+} from './correction.js';
 import { languageOf } from './language.js';
 import { dueInterlocks } from './interlocks.js';
 import { migrateLedger, syncDerived, setOutfit, addCarried, removeCarried } from './items.js';
@@ -55,8 +61,13 @@ export function applySettlement(state, settlement, ctx = {}) {
   const next = structuredClone(state);
   migrateLedger(next);
   ensureTension(next, ctx.seed ?? null);
+  ensureCorrection(next, ctx.seed ?? null);
   const narration = settlement.narration;
   const seed = ctx.seed ?? null;
+  // Correction beat due at the start of the turn (the one fed into the
+  // prompt); judged on pre-turn state, booked before the tier-up gate.
+  const correctionBeat = dueCorrection(state, seed);
+  let correctionBooked = false;
   const knownNames = Object.keys(next.characters);
   const canon = (raw) => canonicalName(seed, raw, knownNames) ?? (typeof raw === 'string' ? raw.trim() : raw);
   const playerCharacter = seed?.pack?.playerCharacter ?? null;
@@ -212,6 +223,43 @@ export function applySettlement(state, settlement, ctx = {}) {
       }
     }
 
+    // Correction outcome: code-side ledger, exempt from daily report
+    // quotas, booked before the tier-up double gate so the same turn
+    // can resist first and tier up after. Only the due beat's
+    // character may report it, with a narration quote as basis.
+    if (update.correctionOutcome !== undefined) {
+      if (!correctionBeat || correctionBeat.character !== update.name) {
+        reject(
+          `character:${update.name}.correction`,
+          '本幕没有对该角色到期的校正拍，correctionOutcome 不入账',
+        );
+      } else if (!CORRECTION_OUTCOMES.includes(update.correctionOutcome)) {
+        reject(
+          `character:${update.name}.correction`,
+          `correctionOutcome 不在枚举内：${update.correctionOutcome}`,
+        );
+        consumeCorrectionBeat(next, c, correctionBeat.stage);
+        correctionBooked = true;
+      } else if (!basisInNarration(update.basis, narration)) {
+        reject(
+          `character:${update.name}.correction`,
+          '校正结果缺少能在 narration 中找到的 basis 引文，拒绝落账',
+        );
+        consumeCorrectionBeat(next, c, correctionBeat.stage);
+        correctionBooked = true;
+      } else {
+        const before = snapshotTension(c);
+        applyCorrectionOutcome(next, c, correctionBeat.stage, update.correctionOutcome);
+        recordTensionLedger(c, before, {
+          day: next.day, turn: next.turn, source: 'correction',
+        });
+        applied.push(
+          `correction:${update.name}:${correctionBeat.stage}:${update.correctionOutcome}`,
+        );
+        correctionBooked = true;
+      }
+    }
+
     // Tier-up: the only entrance is the numeric double gate, checked
     // against post-update pressure/defense integrity. One step, never
     // down. Desire at its threshold is loss of control, not tier-up.
@@ -232,12 +280,41 @@ export function applySettlement(state, settlement, ctx = {}) {
       } else {
         c.tier = TIERS[currentIdx + 1];
         applied.push(`character:${update.name}.tier->${c.tier}`);
+        if (correctionEnabled(seed)) {
+          // Not corrected back — the pulling tore the structure open:
+          // scar halves, pressure lands at 55, deviation halves.
+          const before = snapshotTension(c);
+          consumeScarOnTierUp(c);
+          recordTensionLedger(c, before, {
+            day: next.day, turn: next.turn, source: 'correction',
+          });
+          applied.push(`correction:${update.name}:tierUpConsume`);
+        }
         if (requested && TIERS.indexOf(requested) > currentIdx + 1) {
           reject(`character:${update.name}.tier`, '一次只升一级，超出部分不采纳');
         }
       }
     }
     applied.push(`character:${update.name}`);
+  }
+
+  // A due correction beat the settlement never reported still
+  // happened in the world; consume it without moving the ledger.
+  if (correctionBeat && !correctionBooked) {
+    const c = next.characters[correctionBeat.character];
+    if (c) {
+      consumeCorrectionBeat(next, c, correctionBeat.stage);
+      reject(
+        `character:${correctionBeat.character}.correction`,
+        '到期校正拍未回报 correctionOutcome，本拍消耗、账本不动',
+      );
+    }
+  }
+  // Band latches re-arm wherever deviation fell back below the band.
+  if (correctionEnabled(seed)) {
+    for (const c of Object.values(next.characters)) {
+      if (c?.tier) rearmCorrection(c, next.day);
+    }
   }
 
   // --- player update ---------------------------------------------------------

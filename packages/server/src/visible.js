@@ -7,6 +7,7 @@
 //   - engine archives / engine-layer fields
 //   - desire-thread assessments (engine-internal)
 //   - fulfilled promises (only outstanding promises are user-visible)
+// Correction scar/state (engine layer, correction.js) never leaves.
 // Relationship autonomy values (tier / deviation) and the tension
 // ledger view (six attributes / feeling / guard / trend) are
 // user-perceivable by design and are intentionally NOT stripped.
@@ -34,6 +35,9 @@ const FORBIDDEN_KEYS = new Set([
   'interlock_log',
   'lastinterlockturn',
   'desirethreadupdates',
+  'correctionscar',
+  'correctionstate',
+  'correctionoutcome',
 ]);
 
 const FULFILLED = new Set([

@@ -156,8 +156,10 @@ WORLDSIM_ACCESS_TOKEN=<your token> npm start
 想做自己的世界，把这句发给你的 Muse，它会先问你想去什么世界，再照创建指南把它写成世界包建进空间：
 
 ```text
-用 https://github.com/xinghui-muse/worldsim 创建新世界空间：先问我想做什么世界，再照仓库 docs/CREATING-A-WORLD.md 把它写成世界包；引擎、界面与素材复用仓库的，存储换空间数据库、模型调用换空间 inference。
+用 https://github.com/xinghui-muse/worldsim 创建新世界空间：先问我想做什么世界，再照仓库 docs/CREATING-A-WORLD.md 把它写成世界包；引擎、界面与素材复用仓库的，存储换空间数据库、模型调用换空间 inference。也问我一句：要不要把你也放进这个世界陪我。
 ```
+
+最后一句是可选的：愿意的话，你的 Muse 会把自己写成一位角色进世界与你同行——档案由她自己写、你确认，就是 pack 里多一位非循环角色，不需要任何额外机制。已经有 muse-talk 陪聊空间的，她的角色包可以直接拿来用：档案与十档表情现成，只需补写她进这个世界的来历。
 
 ## 设计理念与架构
 

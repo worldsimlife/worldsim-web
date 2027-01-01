@@ -171,7 +171,10 @@ export function buildOptionsPrompt(state, seed, input = {}) {
       lines.push('', '【刚才的接待对话】');
       const receptionist = seed?.pack?.reception?.character ?? '';
       for (const m of dialogue) {
-        lines.push(`${m.role === 'guest' ? playerName : receptionist}：${String(m.text ?? '').slice(0, 600)}`);
+        const who = m.role === 'guest'
+          ? playerName
+          : (typeof m.speaker === 'string' && m.speaker ? m.speaker : receptionist);
+        lines.push(`${who}：${String(m.text ?? '').slice(0, 600)}`);
       }
     }
   } else if (input.narration) {

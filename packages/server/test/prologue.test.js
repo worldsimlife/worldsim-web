@@ -24,6 +24,15 @@ const MESSAGES = [
   { role: 'receptionist', text: '枪手好啊。白帽子还是黑帽子？' },
 ];
 
+// Read back, each line carries its speaker label: stored lines from
+// before speaker attribution are the receptionist's; the guest's
+// lines carry none.
+const LABELLED = [
+  { ...MESSAGES[0], speakerLabel: '安吉拉' },
+  { ...MESSAGES[1], speakerLabel: null },
+  { ...MESSAGES[2], speakerLabel: '安吉拉' },
+];
+
 function fixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'worldsim-prologue-'));
   const db = openDb(dir);
@@ -56,7 +65,7 @@ test('prologue boards with the journey and reads back at day 0', async () => {
   const journeyId = await board(actions);
   const batch = await actions.getChronicleTurns({ journeyId, day: 0, limit: 12 });
   assert.equal(batch.hasPrologue, true);
-  assert.deepEqual(batch.prologue.messages, MESSAGES);
+  assert.deepEqual(batch.prologue.messages, LABELLED);
   assert.equal(batch.prologue.receptionName, '安吉拉');
   assert.equal(batch.prologue.playerName, '星回');
   assert.equal(batch.turns[0].idx, 0);
@@ -79,7 +88,7 @@ test('prologue text only rides batches that reach the first scene', async () => 
   assert.equal(latest.prologue, null);
   assert.equal(latest.total, 30);
   const head = await actions.getChronicleTurns({ journeyId, beforeIdx: 5, limit: 12 });
-  assert.deepEqual(head.prologue.messages, MESSAGES);
+  assert.deepEqual(head.prologue.messages, LABELLED);
 });
 
 test('chronicle search hits the prologue as idx -1', async () => {
@@ -100,12 +109,12 @@ test('fork and save-load carry the prologue; delete removes it', async () => {
 
   const fork = await actions.forkJourney({ journeyId, turnNo: 0 });
   const forkBatch = await actions.getChronicleTurns({ journeyId: fork.journey.id, day: 0 });
-  assert.deepEqual(forkBatch.prologue.messages, MESSAGES);
+  assert.deepEqual(forkBatch.prologue.messages, LABELLED);
 
   const { save } = await actions.saveGame({ journeyId, name: '存档' });
   const loaded = await actions.loadSave({ saveId: save.id });
   const loadedBatch = await actions.getChronicleTurns({ journeyId: loaded.journey.id, day: 0 });
-  assert.deepEqual(loadedBatch.prologue.messages, MESSAGES);
+  assert.deepEqual(loadedBatch.prologue.messages, LABELLED);
 
   await actions.deleteJourney({ journeyId });
   assert.equal(
@@ -143,7 +152,7 @@ test('malformed prologue messages are dropped, verbatim kept', async () => {
   const batch = await actions.getChronicleTurns({ journeyId: detail.journey.id, day: 0 });
   // The legacy 'angela' role normalizes to 'receptionist' on read.
   assert.deepEqual(batch.prologue.messages, [
-    { role: 'receptionist', text: '开场白。' },
-    { role: 'guest', text: '好。' },
+    { role: 'receptionist', text: '开场白。', speakerLabel: '安吉拉' },
+    { role: 'guest', text: '好。', speakerLabel: null },
   ]);
 });

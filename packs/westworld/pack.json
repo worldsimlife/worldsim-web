@@ -428,5 +428,11 @@
     "conflicts": 5
   },
   "generatedBy": "tools/pack-import/import.js",
-  "autonomyTiers": true
+  "autonomyTiers": true,
+  "correction": {
+    "agent": "园区运维方",
+    "internal": "头痛、既视感、作息把她往岗位上拽",
+    "external": "维修与行为调整、被叫去检查、作息被强行纠正",
+    "compliance": "回到岗位，日子照常"
+  }
 }

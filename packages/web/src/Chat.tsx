@@ -11,8 +11,10 @@
 // emotion 变化（基准图覆盖时也显示），有表情套的不加——脸本身
 // 在演。
 // 两个入口、同一位她：旅程中绑 journeyId；接待中（尚未转场）绑
-// reception 会话——接待对话与草稿喂给她，聊天结算的承诺/印象/记忆
-// 随转场带入旅程，回到接待她也记得近距离说过的话。
+// reception 会话——接待场景里在场的人都能聊（接待者与同行者），
+// 接待对话与草稿喂给她，聊天结算的承诺/印象/记忆随转场带入
+// 旅程，回到接待她也记得近距离说过的话。双系统快回+补话两处
+// 同一套。
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -158,7 +160,11 @@ export interface ReceptionChatTarget {
     desire: string;
     desireResolved: boolean;
   };
-  history: { role: "receptionist" | "guest"; text: string }[];
+  history: {
+    role: "receptionist" | "guest";
+    text: string;
+    speaker?: string | null;
+  }[];
   /** 接待对话的完整条数。history 是截断后喂提示词的尾巴，条数封顶；
    *  开场水位要用完整条数，否则对话超过截断上限后水位再也涨不动，
    *  接待推进了她也不会重新开口。 */
@@ -186,8 +192,8 @@ export function ChatView({
   packId: string;
   /** 旅程中聊天绑旅程；接待中聊天不传，改传 reception。 */
   journeyId?: string;
-  /** 聊天对象：旅程顶栏按当前场景匹配、关系页点谁聊谁；
-   *  接待中不传，就是接待者本人。 */
+  /** 聊天对象：旅程顶栏按当前场景匹配、关系页点谁聊谁；接待中
+   *  由接待顶栏在在场者里选，不传就是配置的默认位（接待者）。 */
   character?: string;
   journey: { day: number; phase: string; location: string; sceneTitle: string; guestName: string };
   reception?: ReceptionChatTarget;
@@ -346,7 +352,7 @@ export function ChatView({
     pending: { turnId: string; supplementNo: number } | null | undefined,
     base: Segment[],
   ) {
-    if (!pending || !journeyId) return;
+    if (!pending || (!journeyId && !reception)) return;
     let current: { turnId: string; supplementNo: number } | null = pending;
     let shownBase = base;
     while (current) {
@@ -359,8 +365,9 @@ export function ChatView({
         const data = await api.chatSupplement({
           journeyId, character: chat.character,
           turnId: asking.turnId, supplementNo: asking.supplementNo,
-          ...localTime(),
+          reception: receptionArg(), ...localTime(),
         });
+        noteSessionId(data.sessionId);
         const segments = (data.segments ?? []).map(
           (seg: Segment) => ({ emotion: seg.emotion, text: seg.text }),
         );
@@ -395,9 +402,12 @@ export function ChatView({
         setSupplementWaiting(false);
       }
     }
-    // 终局段结算已落账：关系页与旅程页随之更新。
-    void queryClient.invalidateQueries({ queryKey: ["journey", journeyId] });
-    void queryClient.invalidateQueries({ queryKey: ["home"], refetchType: "none" });
+    // 终局段结算已落账：关系页与旅程页随之更新（接待中落接待
+    // 会话账本，不在任何 query 里，关聊聊回接待时选项水位会问）。
+    if (journeyId) {
+      void queryClient.invalidateQueries({ queryKey: ["journey", journeyId] });
+      void queryClient.invalidateQueries({ queryKey: ["home"], refetchType: "none" });
+    }
   }
 
   function showFull(segments: Segment[]) {
@@ -430,7 +440,7 @@ export function ChatView({
     openedRef.current = true;
     const entryKey = scopedStorageKey(
       ui.storagePrefix,
-      `chat-last-entry-${journeyId ?? "reception"}`,
+      `chat-last-entry-${journeyId ?? "reception"}:${chat.character}`,
     );
     let previousEntry: number | null = null;
     try {

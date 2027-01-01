@@ -37,10 +37,11 @@ interface DayIndex {
   firstIdx: number;
 }
 
-interface Prologue {
-  messages: { role: "receptionist" | "guest"; text: string }[];
-  receptionName: string;
-  playerName: string;
+interface PrologueMessage {
+  role: "receptionist" | "guest";
+  text: string;
+  speaker?: string | null;
+  speakerLabel?: string | null;
 }
 
 interface Batch {
@@ -50,8 +51,12 @@ interface Batch {
   prev: { day: number; phase: string } | null;
   hasEarlier: boolean;
   hasLater: boolean;
-  hasPrologue?: boolean;
-  prologue?: Prologue | null;
+  hasPrologue: boolean;
+  prologue: {
+    messages: PrologueMessage[];
+    receptionName: string;
+    playerName: string;
+  } | null;
 }
 
 interface SearchHit {
@@ -146,6 +151,65 @@ function SceneStill({
   );
 }
 
+/** 序章：接待对话原文逐条，说话人以名字分辨——接待角色名取 pack
+ *  配置，玩家名取旅程。排版与编年史正文同气质：她的话是正文，
+ *  玩家的话沿用幕次里玩家行动的右置斜体。不计幕数、无分叉、
+ *  无剧照。 */
+function PrologueSection({
+  messages,
+  hostName,
+  playerName,
+  title,
+  highlighted,
+}: {
+  messages: PrologueMessage[];
+  hostName: string;
+  playerName: string;
+  title: string;
+  highlighted: boolean;
+}) {
+  return (
+    <article
+      id="chronicle-prologue"
+      className={`-mx-2 scroll-mt-2 rounded-[var(--radius)] px-2 py-1 ${
+        highlighted ? "bg-[var(--surface)] ring-1 ring-[var(--accent)]/60" : ""
+      }`}
+    >
+      <h3 className="mt-8 border-t border-[var(--border)] pt-6 text-center font-serif text-[19px] font-black">
+        {title}
+      </h3>
+      <div className="mt-6 space-y-6">
+        {messages.map((m, i) =>
+          m.role === "receptionist" ? (
+            <div key={i}>
+              {(m.speakerLabel === undefined ? hostName : m.speakerLabel) && (
+                <p className="text-[11px] font-bold tracking-[0.35em] text-[var(--accent)]">
+                  {m.speakerLabel === undefined ? hostName : m.speakerLabel}
+                </p>
+              )}
+              {m.text.split(/\n\s*\n/).map((para, pi) => (
+                <p key={pi} className="mb-4 mt-2 font-serif text-[16px] leading-[1.95]">
+                  {para.trim()}
+                </p>
+              ))}
+            </div>
+          ) : (
+            <div key={i}>
+              <p className="text-right text-[11px] font-bold tracking-[0.35em] text-[var(--dim)]">
+                {playerName}
+              </p>
+              <p className="mb-4 ml-auto mt-2 flex w-fit max-w-[88%] border-r-2 border-[var(--accent)]/50 pr-3 text-left font-serif text-[15px] italic leading-relaxed text-[var(--dim)]">
+                <span aria-hidden="true" className="shrink-0 pr-1.5">—</span>
+                <span>{m.text}</span>
+              </p>
+            </div>
+          ),
+        )}
+      </div>
+    </article>
+  );
+}
+
 export function Chronicle({
   journeyId,
   language,
@@ -173,13 +237,15 @@ export function Chronicle({
   const [range, setRange] = useState<Range | null>(() => {
     for (const t of seedTurns) cacheRef.current.set(t.idx, t);
     if (!seedTurns.length) return null;
-    const hi = seedTurns[seedTurns.length - 1].idx;
-    return { lo: Math.max(seedTurns[0].idx, hi - BATCH + 1), hi };
+    const hi = seedTurns[seedTurns.length - 1]?.idx ?? 0;
+    return { lo: Math.max(seedTurns[0]?.idx ?? hi, hi - BATCH + 1), hi };
   });
   const [total, setTotal] = useState(totalTurns);
   const [days, setDays] = useState<DayIndex[]>([]);
+  // 序章只随到达第 1 幕的批送达一次，之后留在本地；窗口到头
+  // （range.lo === 0）时才渲染，多批分页下只出现一次。
+  const [prologue, setPrologue] = useState<Batch["prologue"]>(null);
   const [hasPrologue, setHasPrologue] = useState(false);
-  const [prologue, setPrologue] = useState<Prologue | null>(null);
   const [prevMeta, setPrevMeta] = useState<{ day: number; phase: string } | null>(null);
   const [loading, setLoading] = useState<"earlier" | "later" | "jump" | null>(null);
   const [loadError, setLoadError] = useState(false);
@@ -201,6 +267,10 @@ export function Chronicle({
   queryRef.current = query;
   const loadingRef = useRef(loading);
   loadingRef.current = loading;
+  const prologueRef = useRef(prologue);
+  prologueRef.current = prologue;
+  const hasPrologueRef = useRef(hasPrologue);
+  hasPrologueRef.current = hasPrologue;
   const visitedRef = useRef(false);
   // 首开定位完成前哨兵不工作：否则打开瞬间顶部哨兵先触发展开，
   // 阅读位置停不到最新幕。
@@ -219,8 +289,7 @@ export function Chronicle({
     for (const t of batch.turns) cacheRef.current.set(t.idx, t);
     setTotal(batch.total);
     setDays(batch.days);
-    if (batch.hasPrologue !== undefined) setHasPrologue(batch.hasPrologue);
-    // 序章原文只随到达第 1 幕的批送达，收到就留住，窗口到头时渲染。
+    setHasPrologue(batch.hasPrologue);
     if (batch.prologue) setPrologue(batch.prologue);
     setCacheTick((n) => n + 1);
   }, []);
@@ -246,8 +315,8 @@ export function Chronicle({
     setTotal((prev) => Math.max(prev, totalTurns));
     setRange((r) => {
       if (!seedTurns.length) return r;
-      const hi = seedTurns[seedTurns.length - 1].idx;
-      if (!r) return { lo: Math.max(seedTurns[0].idx, hi - BATCH + 1), hi };
+      const hi = seedTurns[seedTurns.length - 1]?.idx ?? 0;
+      if (!r) return { lo: Math.max(seedTurns[0]?.idx ?? hi, hi - BATCH + 1), hi };
       return r.hi >= totalTurns - 2 && hi > r.hi ? { ...r, hi } : r;
     });
     setCacheTick((n) => n + 1);
@@ -294,6 +363,20 @@ export function Chronicle({
     }
     recordAnchor(r.lo);
     if (cachedLo < r.lo && (r.lo - cachedLo >= BATCH || cachedLo === 0)) {
+      // 种子幕次可能已含第 1 幕而序章还没取过：展开到头前先把
+      // 序章取回来，与窗口伸缩同一帧落下，锚定不跳。
+      if (cachedLo === 0 && hasPrologueRef.current && !prologueRef.current) {
+        setLoading("earlier");
+        setLoadError(false);
+        try {
+          await fetchBatch({ day: 0 });
+        } catch {
+          setLoadError(true);
+        } finally {
+          setLoading(null);
+        }
+        recordAnchor(r.lo);
+      }
       setRange({ lo: cachedLo, hi: Math.min(r.hi, cachedLo + MAX_RENDER - 1) });
       return;
     }
@@ -302,7 +385,7 @@ export function Chronicle({
     try {
       const batch = await fetchBatch({ beforeIdx: r.lo });
       if (!batch.turns.length) return;
-      const lo = batch.turns[0].idx;
+      const lo = batch.turns[0]?.idx ?? r.lo;
       setPrevMeta(batch.prev);
       recordAnchor(r.lo);
       setRange({ lo, hi: Math.min(r.hi, lo + MAX_RENDER - 1) });
@@ -335,7 +418,7 @@ export function Chronicle({
     try {
       const batch = await fetchBatch({ afterIdx: r.hi });
       if (!batch.turns.length) return;
-      const hi = batch.turns[batch.turns.length - 1].idx;
+      const hi = batch.turns[batch.turns.length - 1]?.idx ?? r.hi;
       recordAnchor(r.hi);
       setRange({ lo: Math.max(r.lo, hi - MAX_RENDER + 1), hi });
     } catch {
@@ -372,19 +455,28 @@ export function Chronicle({
       setLoadError(false);
       try {
         const batch = await fetchBatch(args);
-        if (!batch.turns.length) return;
-        const lo = batch.turns[0].idx;
-        const hi = batch.turns[batch.turns.length - 1].idx;
+        // 跳序章（day: 0 / 搜索命中 idx -1）：窗口落到第 1 幕起，
+        // 定位在序章章首。
+        const toPrologue = args.day === 0 || targetIdx === -1;
+        if (!batch.turns.length) {
+          if (toPrologue && batch.prologue) {
+            setHighlightId("__prologue__");
+            requestScroll("chronicle-prologue");
+          }
+          return;
+        }
+        const lo = batch.turns[0]?.idx ?? 0;
+        const hi = batch.turns[batch.turns.length - 1]?.idx ?? lo;
         setPrevMeta(batch.prev);
         setRange({ lo, hi });
-        if (targetIdx === -1) {
-          // 搜索命中序章：定位到序章章题。
-          setHighlightId(null);
+        if (toPrologue) {
+          setHighlightId("__prologue__");
           requestScroll("chronicle-prologue");
           return;
         }
         const target =
           batch.turns.find((t) => t.idx === targetIdx) ?? batch.turns[0];
+        if (!target) return;
         setHighlightId(target.id);
         requestScroll(`chronicle-scene-${target.id}`);
       } catch {
@@ -406,12 +498,12 @@ export function Chronicle({
         try {
           const batch = await fetchBatch({});
           if (!batch.turns.length || interactedRef.current) return;
-          const lo = batch.turns[0].idx;
-          const hi = batch.turns[batch.turns.length - 1].idx;
+          const lo = batch.turns[0]?.idx ?? 0;
+          const hi = batch.turns[batch.turns.length - 1]?.idx ?? lo;
           setPrevMeta(batch.prev);
           setRange({ lo, hi });
           requestScroll(
-            `chronicle-scene-${batch.turns[batch.turns.length - 1].id}`,
+            `chronicle-scene-${batch.turns[batch.turns.length - 1]?.id ?? ""}`,
           );
         } catch {
           setLoadError(true);
@@ -517,7 +609,7 @@ export function Chronicle({
     [people],
   );
 
-  if (total === 0 && !range) {
+  if (total === 0 && !range && !prologue) {
     return (
       <p className="py-10 text-center font-serif text-sm text-[var(--dim)]">
         {s.chronicleEmpty}
@@ -563,9 +655,9 @@ export function Chronicle({
                 >
                   <span className="flex flex-wrap items-baseline gap-x-2.5">
                     <span className="font-serif text-[16px] font-bold">
-                      {hit.idx < 0 ? s.prologueTitle : s.sceneTitleDisplay(hit.sceneTitle)}
+                      {hit.idx < 0 ? s.prologue : s.sceneTitleDisplay(hit.sceneTitle)}
                     </span>
-                    {hit.day > 0 && (
+                    {hit.idx >= 0 && (
                       <span className="text-xs text-[var(--dim)]">
                         {s.dayPhaseLocation(hit.day, s.phase(hit.phase), hit.location)}
                       </span>
@@ -619,29 +711,14 @@ export function Chronicle({
               {s.loadingScenes}
             </p>
           )}
-          {range && range.lo === 0 && prologue && (
-            <section id="chronicle-prologue" className="min-w-0 scroll-mt-2">
-              <h3 className="mt-8 border-t border-[var(--border)] pt-6 text-center font-serif text-[19px] font-black">
-                {s.prologueTitle}
-              </h3>
-              <div className="pt-3">
-                {prologue.messages.map((m, mi) => (
-                  <div key={mi} className="mb-4">
-                    <p className={`text-xs font-bold ${m.role === "guest" ? "text-[var(--dim)]" : "text-[var(--accent)]"}`}>
-                      {m.role === "guest" ? prologue.playerName : prologue.receptionName}
-                    </p>
-                    {m.text.split(/\n\s*\n/).map((para, pi) => (
-                      <p
-                        key={pi}
-                        className={`mt-1 font-serif text-[16px] leading-[1.95] ${m.role === "guest" ? "italic text-[var(--dim)]" : ""}`}
-                      >
-                        {para.trim()}
-                      </p>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            </section>
+          {prologue && (!range || range.lo === 0) && (
+            <PrologueSection
+              messages={prologue.messages}
+              hostName={prologue.receptionName}
+              playerName={prologue.playerName}
+              title={s.prologue}
+              highlighted={highlightId === "__prologue__"}
+            />
           )}
           {visible.map((turn) => {
             const prev = cacheRef.current.get(turn.idx - 1)
@@ -782,13 +859,12 @@ export function Chronicle({
             value=""
             onChange={(e) => {
               if (e.target.value === "") return;
-              const day = Number(e.target.value);
-              void jumpToBatch({ day }, day === 0 ? -1 : undefined);
+              void jumpToBatch({ day: Number(e.target.value) });
             }}
             className="h-8 min-h-8 w-[68px] shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)]/80 px-2 text-xs outline-none focus:border-[var(--accent)]"
           >
             <option value="">{s.jumpDayShort}</option>
-            {hasPrologue && <option value={0}>{s.prologueTitle}</option>}
+            {hasPrologue && <option value={0}>{s.prologue}</option>}
             {days.map((d) => (
               <option key={d.day} value={d.day}>
                 {s.dayScenes(d.day, d.count)}

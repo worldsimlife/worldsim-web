@@ -141,14 +141,17 @@ export function hasTension(c) {
   return !!c && TENSION_FIELDS.every((f) => Number.isFinite(c[f]));
 }
 
-function snapshot(c) {
+/** Tension snapshot for ledger recording by other engine ledgers
+ * (correction outcomes move pressure/defense outside report quotas
+ * but still belong in the trend ledger). */
+export function snapshotTension(c) {
   const s = {};
   for (const f of [...TENSION_FIELDS, 'guard']) s[f] = c[f] ?? 0;
   return s;
 }
 
-function recordLedger(c, before, meta) {
-  const after = snapshot(c);
+export function recordTensionLedger(c, before, meta) {
+  const after = snapshotTension(c);
   const delta = {};
   let moved = false;
   for (const f of Object.keys(after)) {
@@ -192,7 +195,7 @@ export function applyTensionUpdate(state, c, update, opts = {}) {
   if (!hasTension(c) || !isPlainObject(update)) return { moved: false, notes };
   const day = state.day ?? 1;
   const counters = dayCounters(c, day);
-  const before = snapshot(c);
+  const before = snapshotTension(c);
   const released = update.released === true;
 
   const applyShift = (field, raw) => {
@@ -261,7 +264,7 @@ export function applyTensionUpdate(state, c, update, opts = {}) {
     c.feeling = update.feeling.trim().slice(0, 200);
   }
 
-  const moved = recordLedger(c, before, {
+  const moved = recordTensionLedger(c, before, {
     day, turn: state.turn ?? null, source: opts.source ?? 'main',
   });
   return { moved, notes };
@@ -277,14 +280,27 @@ export function applyTensionUpdate(state, c, update, opts = {}) {
  * not refilled past the wavering band, feeling cleared); 觉醒 and
  * 变质 carry everything (decay/repair still apply — time passes);
  * non-looping characters only decay/repair, never reset.
+ *
+ * Correction scar (correction.js) moves the reset baselines: the
+ * nightly reset is the correction agent's work, and scar is what it
+ * cannot wipe. 脚本 wakes at pressure 20+scar/2, defense 85−scar;
+ * 漂移 pressure cap 40+scar/2, defense floor max(15, 40−scar/2).
+ * Scar 0 (every stored journey, undeclared packs) is exactly the old
+ * reset. 觉醒/变质 carry everything, scar included.
  */
 export function advanceTensionDay(state, seed, name, c, endingDay) {
   if (!hasTension(c)) return;
-  const before = snapshot(c);
+  const before = snapshotTension(c);
   const tier = c.tier ?? null;
+  const scar = Number.isFinite(c.correctionScar)
+    ? clamp(roundInt(c.correctionScar), 0, 60)
+    : 0;
   if (tier === '脚本') {
-    Object.assign(c, initialTension(seed, name), {
+    const initial = initialTension(seed, name);
+    Object.assign(c, initial, {
       guard: c.guard, tensionLedger: c.tensionLedger,
+      pressure: clamp(roundInt(initial.pressure + scar / 2), 0, 100),
+      defense: clamp(roundInt(initial.defense - scar), 0, 100),
     });
     delete c.tensionCooldownDay;
   } else {
@@ -304,8 +320,8 @@ export function advanceTensionDay(state, seed, name, c, endingDay) {
     }
     if (tier === '漂移') {
       c.desire = Math.min(c.desire, 40);
-      c.pressure = Math.min(c.pressure, 40);
-      c.defense = Math.max(c.defense, 40);
+      c.pressure = Math.min(c.pressure, roundInt(40 + scar / 2));
+      c.defense = Math.max(c.defense, roundInt(Math.max(15, 40 - scar / 2)));
       c.feeling = '';
     }
     if (c.tensionCooldownDay !== undefined && c.tensionCooldownDay < state.day) {
@@ -313,7 +329,7 @@ export function advanceTensionDay(state, seed, name, c, endingDay) {
     }
   }
   c.tensionDay = null; // fresh quotas for the new world day, lazily
-  recordLedger(c, before, { day: state.day, turn: state.turn ?? null, source: 'day' });
+  recordTensionLedger(c, before, { day: state.day, turn: state.turn ?? null, source: 'day' });
 }
 
 /** Direction arrows: net movement over the last five ledger entries. */

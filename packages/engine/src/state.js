@@ -1,7 +1,10 @@
 import {
-  DEVIATION_CARRY, normalizeTier, fallbackOptions
+  DEVIATION_CARRY, normalizeTier, fallbackOptions, companionsOf,
 } from './constants.js';
 import { initialTension, ensureTension, advanceTensionDay } from './tension.js';
+import {
+  correctionEnabled, ensureCorrection, correctionNight, rearmCorrection,
+} from './correction.js';
 import { asStringArray } from './util.js';
 import { languageOf } from './language.js';
 
@@ -30,8 +33,14 @@ export function createInitialState(seed, opts = {}) {
   const receptionCharacter = reception?.character ?? null;
 
   const characters = {};
+  // Declared companions start beside the player — present in the
+  // reception scene and still present at the transition — with the
+  // pre-existing relationship the pack declares. Everyone else starts
+  // as a stranger the journey has yet to meet.
+  const companions = new Map(companionsOf(seed).map((c) => [c.name, c]));
   for (const c of seed?.characters ?? []) {
     if (!c?.name) continue;
+    const companion = companions.get(c.name);
     characters[c.name] = {
       // Characters with no tier in the archive keep tier null — they
       // never enter the autonomy ladder, deviation or day-reset
@@ -42,18 +51,22 @@ export function createInitialState(seed, opts = {}) {
       // Six-attribute tension ledger + guard (tension.js); excluded
       // characters are stripped by ensureTension below.
       ...initialTension(seed, c.name),
-      affinity: 0,
-      note: '',
+      affinity: companion?.affinity ?? 0,
+      note: companion?.note ?? '',
       dilemma: '',
       outfit: asStringArray(c.outfit),
       items: asStringArray(c.items),
-      present: phase === 'reception' && c.name === receptionCharacter,
+      present: !!companion
+        || (phase === 'reception' && c.name === receptionCharacter),
       lastSeenTurn: 0,
       condition: '',
     };
   }
 
   ensureTension({ characters }, seed);
+  // Correction scar starts at 0 for correctable characters in a
+  // correction-declared pack (correction.js); other packs never see it.
+  ensureCorrection({ characters }, seed);
 
   const location =
     opts.location ??
@@ -144,6 +157,9 @@ export function advanceDay(state, opts = {}, seed = null) {
   // is backfilled — residue starts at the next cross-day settlement.
   if (!next.residue || typeof next.residue !== 'object') next.residue = {};
   ensureTension(next, seed);
+  // Stored journeys gain correction fields at scar 0 on first advance;
+  // nothing is backfilled (correction.js).
+  ensureCorrection(next, seed);
   const endingDay = next.day ?? 1;
   next.day = endingDay + 1;
   next.timeOfDay =
@@ -152,6 +168,11 @@ export function advanceDay(state, opts = {}, seed = null) {
 
   for (const [name, c] of Object.entries(next.characters ?? {})) {
     const tier = normalizeTier(c.tier);
+    // Nightly reset adjudication reads the ending day's deviation
+    // before the carry discount: marking, deep adjustment, and the
+    // scar>=40 two-compliant-days wipe (correction.js). The reset is
+    // the correction agent's routine work, not natural decay.
+    if (tier && correctionEnabled(seed)) correctionNight(c, endingDay);
     if (tier) {
       c.tier = tier;
       c.deviation = Math.round((c.deviation ?? 0) * (DEVIATION_CARRY[tier] ?? 0));
@@ -167,6 +188,7 @@ export function advanceDay(state, opts = {}, seed = null) {
     // 漂移 residue caps, 觉醒/变质 carry), non-looping characters only
     // decay/repair. See tension.js advanceTensionDay.
     advanceTensionDay(next, seed, name, c, endingDay);
+    if (tier && correctionEnabled(seed)) rearmCorrection(c, next.day);
   }
   return next;
 }
